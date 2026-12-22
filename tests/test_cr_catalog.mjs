@@ -11,6 +11,11 @@ const {
   normalizeSearch,
   normalizeSeasons,
   normalizeEpisodes,
+  normalizeBrowse,
+  normalizeCategories,
+  normalizeBrowseSort,
+  normalizeCategoryId,
+  currentSeasonTag,
   createCrCatalog,
 } = require('../extension/cr-catalog.js');
 
@@ -239,6 +244,136 @@ await test('createCrCatalog faz cache do token, retry único em 401 e retorna no
   // op / params inválidos
   assert.deepEqual(await cat.handleRequest('hack_op', {}), { ok: false, data: {}, error: 'invalid_op' });
   assert.deepEqual(await cat.handleRequest('series_seasons', { seriesId: '../bad' }), { ok: false, data: {}, error: 'invalid_params' });
+});
+
+await test('normalizeBrowse usa o formato real de /discover/browse, deduplica e calcula paginação', () => {
+  const raw = {
+    total: 1662,
+    data: [
+      {
+        id: 'GR751KNZY', type: 'series', title: 'Attack on Titan', slug_title: 'attack-on-titan',
+        linked_resource_key: 'cms:/series/GR751KNZY', external_id: 'SRZ.254209',
+        images: {
+          poster_wide: [[{ width: 320, height: 180, type: 'poster_wide', source: 'https://www.crunchyroll.com/imgsrv/display/thumbnail/320x180/catalog/crunchyroll/a.png' }]],
+          poster_tall: [[{ width: 60, height: 90, source: 'https://evil.example/x.png' }]],
+        },
+        series_metadata: { season_count: 6, episode_count: 100, is_dubbed: true, is_subbed: true, is_simulcast: false, audio_locales: ['ja-JP'] },
+      },
+      { id: 'GR751KNZY', type: 'series', title: 'dup' },
+      { id: '../evil', type: 'series', title: 'bad id' },
+      { id: 'GEXYZ1234', type: 'episode', title: 'not a series' },
+      { id: 'GT00383997', type: 'series', title: '<img src=x onerror=1>', series_metadata: { is_simulcast: true } },
+    ],
+  };
+  const out = normalizeBrowse(raw, 24);
+  assert.equal(out.items.length, 2);
+  assert.deepEqual(out.items[0], {
+    id: 'GR751KNZY', seriesId: 'GR751KNZY', title: 'Attack on Titan', seasonCount: 6, episodeCount: 100,
+    thumb: 'https://www.crunchyroll.com/imgsrv/display/thumbnail/320x180/catalog/crunchyroll/a.png',
+    isDub: true, isSub: true, isSimulcast: false,
+  });
+  assert.equal(out.items[1].isSimulcast, true);
+  assert.equal(out.items[1].title, '<img src=x onerror=1>'); // texto puro; a UI renderiza via textContent
+  assert.equal(out.total, 1662);
+  assert.equal(out.start, 24);
+  assert.equal(out.nextStart, 29);
+  assert.equal(out.hasMore, true);
+  const s = JSON.stringify(out);
+  for (const leak of ['linked_resource_key', 'external_id', 'evil.example', 'audio_locales']) assert.equal(s.includes(leak), false);
+
+  const last = normalizeBrowse({ total: 30, data: Array.from({ length: 6 }, (_, i) => ({ id: `GRAAAA${i}`, type: 'series' })) }, 24);
+  assert.equal(last.hasMore, false);
+  assert.equal(last.nextStart, 0);
+  assert.equal(normalizeBrowse({ total: 50, data: [] }, 2000).hasMore, false);
+  assert.deepEqual(normalizeBrowse(null).items, []);
+});
+
+await test('normalizeCategories, sort allowlist, categoria e seasonal_tag', () => {
+  const cats = normalizeCategories({
+    data: [
+      { id: 'action', localization: { title: 'Ação' }, images: { background: [] } },
+      { id: 'slice of life', localization: { title: 'Slice-of-Life' } },
+      { id: 'bad/../id', localization: { title: 'x' } },
+      { id: 'sci-fi' },
+    ],
+  });
+  assert.deepEqual(cats.items, [
+    { id: 'action', title: 'Ação' },
+    { id: 'slice of life', title: 'Slice-of-Life' },
+    { id: 'sci-fi', title: 'sci-fi' },
+  ]);
+  assert.equal(normalizeBrowseSort('popular'), 'popular');
+  assert.equal(normalizeBrowseSort('new'), 'new');
+  assert.equal(normalizeBrowseSort('simulcast'), 'simulcast');
+  assert.equal(normalizeBrowseSort('popularity'), '');
+  assert.equal(normalizeBrowseSort('__proto__'), '');
+  assert.equal(normalizeCategoryId('Action'), 'action');
+  assert.equal(normalizeCategoryId('a&b=c'), '');
+  assert.equal(currentSeasonTag(Date.UTC(2026, 11, 22)), 'fall-2026');
+  assert.equal(currentSeasonTag(Date.UTC(2027, 0, 5)), 'winter-2027');
+  assert.equal(currentSeasonTag(Date.UTC(2026, 6, 1)), 'summer-2026');
+});
+
+await test('handleRequest browse/categories monta URL validada, limita paginação, usa cache TTL e não vaza credenciais', async () => {
+  let now = Date.UTC(2026, 11, 22);
+  const urls = [];
+  const cat = createCrCatalog({
+    now: () => now,
+    deviceId: 'test-device',
+    fetch: async (url, opts) => {
+      if (url.includes('/auth/v1/token')) {
+        return { ok: true, status: 200, json: async () => ({ access_token: 'tok-secret', account_id: 'acc-secret', expires_in: 3600 }) };
+      }
+      urls.push(url);
+      assert.equal(opts.headers.Authorization, 'Bearer tok-secret');
+      if (url.includes('/discover/categories')) {
+        return { ok: true, status: 200, json: async () => ({ total: 1, data: [{ id: 'action', localization: { title: 'Ação' } }] }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ total: 100, data: [{ id: 'GR751KNZY', type: 'series', title: 'AoT' }] }) };
+    },
+  });
+
+  const r1 = await cat.handleRequest('browse', { sort: 'simulcast', category: 'action', start: 99999, n: 500 });
+  assert.equal(r1.ok, true);
+  const u = new URL(urls[0]);
+  assert.equal(u.origin + u.pathname, 'https://www.crunchyroll.com/content/v2/discover/browse');
+  assert.equal(u.searchParams.get('sort_by'), 'popularity');
+  assert.equal(u.searchParams.get('seasonal_tag'), 'fall-2026');
+  assert.equal(u.searchParams.get('categories'), 'action');
+  assert.equal(u.searchParams.get('start'), '2000');
+  assert.equal(u.searchParams.get('n'), '24');
+  assert.equal(u.searchParams.get('type'), 'series');
+  assert.equal(urls[0].includes('acc-secret'), false);
+
+  // Cache TTL: mesma consulta não bate na API; após expirar, bate de novo
+  await cat.handleRequest('browse', { sort: 'simulcast', category: 'action', start: 99999, n: 500 });
+  assert.equal(urls.length, 1);
+  now += 61_000;
+  await cat.handleRequest('browse', { sort: 'simulcast', category: 'action', start: 99999, n: 500 });
+  assert.equal(urls.length, 2);
+
+  const r2 = await cat.handleRequest('browse', { sort: 'new', start: -5 });
+  const u2 = new URL(urls[2]);
+  assert.equal(u2.searchParams.get('sort_by'), 'newly_added');
+  assert.equal(u2.searchParams.get('start'), '0');
+  assert.equal(u2.searchParams.has('seasonal_tag'), false);
+  assert.equal(u2.searchParams.has('categories'), false);
+  assert.equal(r2.data.hasMore, true);
+  assert.equal(r2.data.nextStart, 1);
+
+  const r3 = await cat.handleRequest('categories', {});
+  assert.deepEqual(r3, { ok: true, data: { items: [{ id: 'action', title: 'Ação' }] }, error: '' });
+  await cat.handleRequest('categories', {});
+  assert.equal(urls.filter((x) => x.includes('/discover/categories')).length, 1);
+
+  for (const res of [r1, r2, r3]) {
+    const s = JSON.stringify(res);
+    assert.equal(s.includes('tok-secret'), false);
+    assert.equal(s.includes('acc-secret'), false);
+  }
+
+  assert.deepEqual(await cat.handleRequest('browse', { sort: 'popularity' }), { ok: false, data: {}, error: 'invalid_params' });
+  assert.deepEqual(await cat.handleRequest('browse', { sort: 'popular', category: 'a&b=c' }), { ok: false, data: {}, error: 'invalid_params' });
 });
 
 console.log(`\nTotal: ${ok} ok, ${bad} falha(s)`);

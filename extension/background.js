@@ -1760,11 +1760,22 @@ async function handleOpenEpisodeCommand(rawUrl) {
   return { ok: false, reason: 'tab_error' };
 }
 
+// Allowlist de ops do catálogo Crunchyroll aceitos via /ws/remote (espelha hub ALLOWED_CR_OPS).
+const CR_REMOTE_OPS = new Set([
+  'continue_watching', 'watchlist', 'search', 'series_seasons', 'season_episodes',
+  'browse', 'categories',
+]);
+
 async function handleCrCatalogRequest(msg) {
   const controllerId = typeof msg.controllerId === 'string' ? msg.controllerId.slice(0, 64) : '';
   const reqId = typeof msg.reqId === 'string' ? msg.reqId.slice(0, 64) : '';
   if (!controllerId || !reqId) return;
   const cat = globalThis.AiyoriCrCatalog;
+  const op = typeof msg.op === 'string' ? msg.op.slice(0, 32) : '';
+  if (!CR_REMOTE_OPS.has(op)) {
+    sendRemoteJson({ type: 'cr_response', controllerId, reqId, ok: false, data: {}, error: 'invalid_op' });
+    return;
+  }
   if (!cat || typeof cat.handleRequest !== 'function') {
     sendRemoteJson({
       type: 'cr_response',
@@ -1777,7 +1788,7 @@ async function handleCrCatalogRequest(msg) {
     return;
   }
   try {
-    const res = await cat.handleRequest(msg.op, msg.params);
+    const res = await cat.handleRequest(op, msg.params);
     sendRemoteJson({
       type: 'cr_response',
       controllerId,

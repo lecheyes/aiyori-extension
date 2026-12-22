@@ -19,7 +19,18 @@
     'search',
     'series_seasons',
     'season_episodes',
+    'browse',
+    'categories',
   ]);
+  // Catálogo navegável (validado ao vivo: /content/v2/discover/browse e /content/v2/discover/categories).
+  const BROWSE_SORTS = Object.freeze({ popular: 'popularity', new: 'newly_added', simulcast: 'popularity' });
+  const MAX_BROWSE_START = 2000;
+  const MAX_CATEGORIES = 32;
+  const BROWSE_CACHE_TTL_MS = 60_000;
+  const CATEGORIES_CACHE_TTL_MS = 10 * 60_000;
+  const MAX_CACHE_ENTRIES = 32;
+  const CR_CATEGORY_RE = /^[a-z0-9][a-z0-9 -]{0,31}$/;
+  const CR_SEASON_TAG_RE = /^(winter|spring|summer|fall)-\d{4}$/;
   const ALLOWED_LOCALES = new Set(['pt-BR', 'en-US', 'es-419', 'ja-JP']);
   const CR_ID_RE = /^[A-Za-z0-9]{4,32}$/;
   const CR_SLUG_RE = /^[A-Za-z0-9._-]+$/;
@@ -210,6 +221,76 @@
     return { items };
   }
 
+  function normalizeBrowseSort(raw) {
+    const s = safeStr(raw, 16);
+    return Object.prototype.hasOwnProperty.call(BROWSE_SORTS, s) ? s : '';
+  }
+
+  function normalizeCategoryId(raw) {
+    const c = safeStr(raw, 32).toLowerCase();
+    return CR_CATEGORY_RE.test(c) ? c : '';
+  }
+
+  function clampInt(val, min, max, fallback) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, Math.trunc(n)));
+  }
+
+  // Temporada vigente no formato do seasonal_tag da Crunchyroll (ex.: fall-2026).
+  function currentSeasonTag(nowMs) {
+    const d = new Date(Number.isFinite(nowMs) ? nowMs : Date.now());
+    const m = d.getUTCMonth();
+    const season = m < 3 ? 'winter' : m < 6 ? 'spring' : m < 9 ? 'summer' : 'fall';
+    const tag = `${season}-${d.getUTCFullYear()}`;
+    return CR_SEASON_TAG_RE.test(tag) ? tag : '';
+  }
+
+  function normalizeBrowse(raw, start = 0) {
+    const data = raw && Array.isArray(raw.data) ? raw.data : [];
+    const items = [];
+    const seen = new Set();
+    for (const entry of data) {
+      if (items.length >= MAX_LIST_ITEMS) break;
+      if (!entry || typeof entry !== 'object') continue;
+      if (entry.type && entry.type !== 'series') continue;
+      const id = safeStr(entry.id, 32);
+      if (!CR_ID_RE.test(id) || seen.has(id)) continue;
+      seen.add(id);
+      const meta = (entry.series_metadata && typeof entry.series_metadata === 'object') ? entry.series_metadata : {};
+      items.push({
+        id,
+        seriesId: id,
+        title: safeStr(entry.title, 200),
+        seasonCount: safeInt(meta.season_count, 0),
+        episodeCount: safeInt(meta.episode_count, 0),
+        thumb: normalizeThumbUrl(entry.images),
+        isDub: Boolean(meta.is_dubbed),
+        isSub: Boolean(meta.is_subbed),
+        isSimulcast: Boolean(meta.is_simulcast),
+      });
+    }
+    const cleanStart = clampInt(start, 0, MAX_BROWSE_START, 0);
+    const total = Math.min(safeInt(raw && raw.total, 0), 100_000);
+    const nextStart = cleanStart + data.length;
+    const hasMore = data.length > 0 && nextStart < total && nextStart <= MAX_BROWSE_START;
+    return { items, total, start: cleanStart, nextStart: hasMore ? nextStart : 0, hasMore };
+  }
+
+  function normalizeCategories(raw) {
+    const data = raw && Array.isArray(raw.data) ? raw.data : [];
+    const items = [];
+    for (const entry of data) {
+      if (items.length >= MAX_CATEGORIES) break;
+      if (!entry || typeof entry !== 'object') continue;
+      const id = normalizeCategoryId(entry.id);
+      if (!id) continue;
+      const loc = (entry.localization && typeof entry.localization === 'object') ? entry.localization : {};
+      items.push({ id, title: safeStr(loc.title, 60) || id });
+    }
+    return { items };
+  }
+
   function normalizeSeasons(raw, fallbackSeriesId = '') {
     const data = raw && Array.isArray(raw.data) ? raw.data : [];
     const items = [];
@@ -282,6 +363,22 @@
     const deviceId = deps.deviceId || makeDeviceId(deps.randomUUID);
 
     let authCache = null; // { token, accountId, expiresAt } — apenas em memória
+    const respCache = new Map(); // chave = path público (sem token/account_id) -> { exp, data }
+
+    function cacheGet(key) {
+      const hit = respCache.get(key);
+      if (!hit) return null;
+      if (nowFn() >= hit.exp) { respCache.delete(key); return null; }
+      return hit.data;
+    }
+
+    function cacheSet(key, data, ttlMs) {
+      if (respCache.size >= MAX_CACHE_ENTRIES) {
+        const oldest = respCache.keys().next().value;
+        respCache.delete(oldest);
+      }
+      respCache.set(key, { exp: nowFn() + ttlMs, data });
+    }
 
     async function fetchWithTimeout(url, options) {
       const hasAbort = typeof AbortController === 'function';
@@ -422,6 +519,44 @@
           const raw = await crGet(() => `/content/v2/cms/seasons/${encodeURIComponent(seasonId)}/episodes?locale=${encodeURIComponent(locale)}`);
           return { ok: true, data: normalizeEpisodes(raw, seasonId), error: '' };
         }
+        if (cleanOp === 'browse') {
+          const sort = normalizeBrowseSort(p.sort || 'popular');
+          const rawCat = p.category == null ? '' : p.category;
+          const category = rawCat === '' ? '' : normalizeCategoryId(rawCat);
+          if (!sort || (rawCat !== '' && !category)) {
+            return { ok: false, data: {}, error: 'invalid_params' };
+          }
+          const start = clampInt(p.start, 0, MAX_BROWSE_START, 0);
+          const n = clampInt(p.n, 1, MAX_LIST_ITEMS, MAX_LIST_ITEMS);
+          const qs = new URLSearchParams({
+            sort_by: BROWSE_SORTS[sort],
+            type: 'series',
+            n: String(n),
+            start: String(start),
+            locale,
+          });
+          if (category) qs.set('categories', category);
+          if (sort === 'simulcast') {
+            const tag = currentSeasonTag(nowFn());
+            if (tag) qs.set('seasonal_tag', tag);
+          }
+          const path = `/content/v2/discover/browse?${qs.toString()}`;
+          const cached = cacheGet(path);
+          if (cached) return { ok: true, data: cached, error: '' };
+          const raw = await crGet(() => path);
+          const data = normalizeBrowse(raw, start);
+          cacheSet(path, data, BROWSE_CACHE_TTL_MS);
+          return { ok: true, data, error: '' };
+        }
+        if (cleanOp === 'categories') {
+          const path = `/content/v2/discover/categories?locale=${encodeURIComponent(locale)}`;
+          const cached = cacheGet(path);
+          if (cached) return { ok: true, data: cached, error: '' };
+          const raw = await crGet(() => path);
+          const data = normalizeCategories(raw);
+          cacheSet(path, data, CATEGORIES_CACHE_TTL_MS);
+          return { ok: true, data, error: '' };
+        }
       } catch (err) {
         const code = err && typeof err.code === 'string' ? err.code : 'api_error';
         const safeCode = (code === 'not_authenticated' || code === 'timeout' || code === 'invalid_params' || code === 'invalid_op')
@@ -434,7 +569,7 @@
 
     return {
       handleRequest,
-      clearAuthCache() { authCache = null; },
+      clearAuthCache() { authCache = null; respCache.clear(); },
     };
   }
 
@@ -449,6 +584,13 @@
     normalizeSearch,
     normalizeSeasons,
     normalizeEpisodes,
+    normalizeBrowse,
+    normalizeCategories,
+    normalizeBrowseSort,
+    normalizeCategoryId,
+    currentSeasonTag,
+    BROWSE_SORTS,
+    MAX_BROWSE_START,
     createCrCatalog,
     handleRequest: (op, params) => defaultCatalog.handleRequest(op, params),
     clearAuthCache: () => defaultCatalog.clearAuthCache(),

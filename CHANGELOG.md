@@ -4,6 +4,14 @@ All notable changes to the **Aiyori** browser extension are documented in this f
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-22
+
+### Added
+- **Crunchyroll Explore / Browse catalog ops (`cr-catalog.js`, `background.js`, `tests/test_cr_catalog.mjs`):** Added `browse` and `categories` operations for the Aiyori Hub Explore tab, supporting `popular`, `new`, and `simulcast` (with `seasonal_tag`) feeds, genre filtering, safe pagination with TTL caching, and sanitized responses without leaking credentials.
+
+### Upgrade Notes
+- Paired with **Aiyori Hub `v2.1.0`**.
+
 ## [2.0.1] - 2026-12-22
 
 ### Fixed
