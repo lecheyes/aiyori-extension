@@ -1,31 +1,46 @@
 # Changelog
 
-Todas as alterações relevantes da extensão **Aiyori** são documentadas neste arquivo.
+All notable changes to the **Aiyori** browser extension are documented in this file.
 
-O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto adota [Semantic Versioning](https://semver.org/lang/pt-BR/).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [2.0.1] - 2026-12-22
+
+### Fixed
+- **Bitmovin `MAIN`-world remote control bridge (`interceptor.js`, `remote-bridge.js`):** Route `play`, `pause`, `toggle`, `seek`, `seek_relative`, `set_rate`, `set_volume`, and `toggle_mute` through the Crunchyroll Bitmovin player API in the `MAIN` world (`TA_PLAYER_CMD` / `TA_PLAYER_CMD_RESULT`, 150ms timeout) with automatic HTML5 `<video>` fallback, preventing MSE deadlocks on out-of-buffer seeks.
+- **WebSocket `/ws/remote` ping-pong prevention (`background.js`):** Detect peer replacement close events (`remoteReplacedByPeer`), halt aggressive reconnect loops to avoid WebSocket ping-pong between tabs/windows, reclaim control cleanly on active playback (`play`/`playing`/`seeked`) or explicit actions, and keep the heartbeat active whenever remote control is enabled.
+- **Unconfigured provider `no_key` reporting & stale error cleanup (`background.js`):** Immediately emit a sanitized `no_key` error in `ext_state` when switching remotely to an LLM provider without a configured API key, and clear stale tab errors when switching back to a configured provider or offline mode.
+- **Remote bridge stress-test hardening (`remote-bridge.js`, `tests/test_remote_bridge.mjs`):** Debounce metadata diffs (`200ms`), cache DOM skip/next button scans (`400ms` TTL with invalidation), coalesce rapid video-state bursts (`50ms`), and enforce monotonic command sequence checks (`shouldAcceptCommandSeq`).
+
+### Documentation
+- Translated primary repository documentation to English (`README.md`, `CHANGELOG.md`) and preserved the Portuguese guide in `README.pt-BR.md`.
+- Added open-source governance and community files (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, GitHub issue templates, and pull request template).
+
+### Upgrade Notes
+- Paired with **Aiyori Hub `v2.0.1`**.
 
 ## [2.0.0] - 2026-12-20
 
-### Novidades
-- **Catálogo Crunchyroll no `#/remote`:** operações `continue_watching`, `watchlist`, `search`, `series_seasons`, `season_episodes` e comando `open_episode` (allowlist estrita de `/watch/`, sem trafegar tokens ou cookies pelo WebSocket).
-- **Transmissão WebRTC `1080p`:** presets `1080p | 720p | 480p`, áudio limpo sem filtros de voz (`echoCancellation`, `noiseSuppression` e `autoGainControl` desativados, `128 kbps`), controle de bitrate (`maintain-resolution`) e preenchimento automático da aba (`tabfill`) no player Bitmovin.
-- **Controle remoto da extensão:** emissão sanitizada de `ext_state` (provedores configurados sem expor chaves de API, trilhas, cache hit, keepalive e erros explícitos), troca de provedor/trilha, retradução e limpeza de cache pelo celular.
-- **Keepalive MV3 via `chrome.alarms`:** mantém o Service Worker ativo apenas enquanto o controle remoto estiver habilitado.
-- **Qualidade de tradução LLM:** contexto deslizante e mini-glossário entre lotes (`llm-context.js`) e fallback automático em `429`, `503` ou timeout para o próximo provedor LLM configurado.
-- **Paridade do Modo Estudo no PC:** língua de estudo maior e apoio menor, **Modo Spoiler** (`Alt+S`) revelando estritamente na pausa com `0px` de layout shift e botão 💡 **Explicar frase inteira**.
-- **Sincronização SRS bidirecional:** `srs-sync.js` integrado a `POST /api/srs/sync` do Aiyori Hub com deduplicação por `(word, lang)`, resolução por `updatedAt` e exclusões com tombstone (`deletedAt`).
+### Added
+- **Crunchyroll catalog in `#/remote`:** `continue_watching`, `watchlist`, `search`, `series_seasons`, `season_episodes`, and `open_episode` command (strict `/watch/` allowlist, with no tokens or cookies sent over WebSocket).
+- **`1080p` WebRTC streaming:** `1080p | 720p | 480p` presets, clean voice-filter-free audio (`echoCancellation`, `noiseSuppression`, and `autoGainControl` disabled, `128 kbps`), bitrate control (`maintain-resolution`), and automatic tab fill (`tabfill`) on the Bitmovin player.
+- **Remote extension controls:** Sanitized `ext_state` emission (configured providers without exposing API keys, tracks, cache hit, keepalive, and explicit error codes), provider/track switching, retranslation, and cache clearing from mobile.
+- **MV3 keepalive via `chrome.alarms`:** Keeps the service worker alive only while remote control is enabled.
+- **LLM translation quality:** Sliding context and mini-glossary across batches (`llm-context.js`) with automatic failover on `429`, `503`, or timeout to the next configured LLM provider.
+- **PC Immersion Study Mode parity:** Larger study language and subtle support translation, **Spoiler Mode** (`Alt+S`) revealing strictly while paused with `0px` layout shift, and full-sentence AI explanations.
+- **Bidirectional SRS sync:** `srs-sync.js` integrated with Aiyori Hub `POST /api/srs/sync` featuring `(word, lang)` deduplication, `updatedAt` resolution, and tombstone (`deletedAt`) deletions.
 
-### Correções
-- Captura de trilhas `captions` (`caption.vtt`) em episódios dublados.
-- Lock de escrita em `chrome.storage.session` para evitar perda de trilhas simultâneas.
-- Rollback seguro em reload limpo sem ocultar legendas nativas antes de haver tradução pronta.
-- Persistência de `volume`, `muted` e `playbackRate` em `sessionStorage` após `next_episode`.
-- Classificação explícita do erro `no_key` quando nenhuma chave de tradução está configurada.
+### Fixed
+- Captured `captions` tracks (`caption.vtt`) on dubbed episodes.
+- Added write locking on `chrome.storage.session` to avoid losing simultaneous tracks.
+- Safe rollback on clean reload without hiding native captions before translated subtitles are ready.
+- Persisted `volume`, `muted`, and `playbackRate` in `sessionStorage` after `next_episode`.
+- Explicitly classified `no_key` errors when no translation API key is configured.
 
-### Notas de Atualização
-- Pareada com o **Aiyori Hub `v2.0.0`**.
-- Adicionada a permissão `"alarms"` em `manifest.json` para keepalive do Service Worker MV3; ao atualizar, o navegador pode solicitar recarregar/reconfirmar a extensão.
+### Upgrade Notes
+- Paired with **Aiyori Hub `v2.0.0`**.
+- Added the `"alarms"` permission in `manifest.json` for MV3 service worker keepalive; browsers may prompt to reload or re-confirm the extension upon upgrading.
 
 ## [1.0.0]
 
-- Lançamento inicial Manifest V3 com tradução de legendas em tempo real, provedores LLM gratuitos + fallback offline, Modo Estudo com SRS e interface em 10 idiomas.
+- Initial Manifest V3 release with real-time subtitle translation, free-tier LLM providers + offline fallback, Study Mode with SRS flashcards, and 10-language UI.

@@ -19,6 +19,7 @@ const {
   findTopNextEpisodeLink,
   createPlaybackPreferenceGuard,
   applyRtcTabFill,
+  shouldAcceptCommandSeq,
 } = require(path.join(ext, 'remote-bridge.js'));
 
 const contentSrc = fs.readFileSync(path.join(ext, 'content.js'), 'utf8');
@@ -989,6 +990,24 @@ await test('background.js keepalive chrome.alarms, ext_state sanitizado e comand
     assert.equal(savedSettings.llmProvider, 'groq');
     const ext2 = ws.sent.filter((m) => m.type === 'ext_state').pop();
     assert.equal(ext2.provider, 'groq');
+    // groq é configurado no fixture: deve limpar o bad_key anterior da aba
+    assert.equal(ext2.lastError, null);
+
+    // Provedor sem chave configurada (xai) deve emitir no_key imediatamente
+    ws.onmessage({ data: JSON.stringify({ type: 'command', seq: 110, action: 'set_provider', value: { provider: 'xai' } }) });
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(savedSettings.llmProvider, 'xai');
+    const ext2b = ws.sent.filter((m) => m.type === 'ext_state').pop();
+    assert.equal(ext2b.provider, 'xai');
+    assert.ok(ext2b.lastError && ext2b.lastError.code === 'no_key');
+
+    // Voltar para provedor configurado limpa remoteSwLastError (no_key)
+    ws.onmessage({ data: JSON.stringify({ type: 'command', seq: 111, action: 'set_provider', value: { provider: 'gemini' } }) });
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(savedSettings.llmProvider, 'gemini');
+    const ext3 = ws.sent.filter((m) => m.type === 'ext_state').pop();
+    assert.equal(ext3.provider, 'gemini');
+    assert.equal(ext3.lastError, null);
 
     for (const cmd of [
       { type: 'command', seq: 12, action: 'retranslate', value: null },
@@ -1008,6 +1027,161 @@ await test('background.js keepalive chrome.alarms, ext_state sanitizado e comand
     globalThis.WebSocket = prevWs;
     globalThis.AiyoriSRS = prevSrs;
     globalThis.AiyoriCrCatalog = prevCat;
+  }
+});
+
+// ---------- 12. Regressão v2.0.1: anti-eco seq, prefGuard key vazia, Bitmovin bridge e peer replaced ----------
+await test('shouldAcceptCommandSeq rejeita duplicado/atrasado e prefGuard ignora transKey vazia sem needsReapply', () => {
+  assert.equal(shouldAcceptCommandSeq(1, 0), true);
+  assert.equal(shouldAcceptCommandSeq(5, 4), true);
+  assert.equal(shouldAcceptCommandSeq(4, 4), false);
+  assert.equal(shouldAcceptCommandSeq(3, 4), false);
+  assert.equal(shouldAcceptCommandSeq(0, 4), true);
+
+  let now = 1000;
+  const guard = createPlaybackPreferenceGuard({ now: () => now, guardMs: 2500, storage: null });
+  guard.recordRemoteRate(1.5);
+  const media = { volume: 1, muted: false, playbackRate: 1 };
+  assert.equal(guard.reapplyOnLoadedMetadata(media, 'ep1|src|100'), true);
+  assert.equal(media.playbackRate, 1.5);
+  // Simula usuário alterando rate manualmente depois e disparando play/playing com transKey ''
+  media.playbackRate = 1;
+  now += 5000;
+  assert.equal(guard.reapplyOnLoadedMetadata(media, ''), false);
+  assert.equal(media.playbackRate, 1);
+});
+
+await test('interceptor.js roteia TA_PLAYER_CMD para player Bitmovin e retorna handled:false sem Bitmovin', async () => {
+  const intSrc = interceptorSrc;
+  const listeners = new Map();
+  const posted = [];
+  let hasBitmovin = false;
+  const calls = [];
+  const fakePlayer = {
+    seek: (t) => calls.push(['seek', t]),
+    play: () => { calls.push(['play']); return Promise.resolve(); },
+    pause: () => calls.push(['pause']),
+    isPaused: () => false,
+    getCurrentTime: () => 100,
+    getDuration: () => 600,
+    setPlaybackSpeed: (r) => calls.push(['speed', r]),
+    setVolume: (v) => calls.push(['vol', v]),
+    isMuted: () => true,
+    unmute: () => calls.push(['unmute']),
+    mute: () => calls.push(['mute']),
+  };
+  const fakeWin = {
+    location: { hostname: 'www.crunchyroll.com', pathname: '/watch/GE1234', href: 'https://www.crunchyroll.com/watch/GE1234' },
+    navigator: { language: 'pt-BR' },
+    history: { pushState() {}, replaceState() {} },
+    localStorage: { getItem: () => null },
+    fetch: () => Promise.resolve({ ok: true, headers: { get: () => '' }, clone: () => ({ text: async () => '', json: async () => ({}) }) }),
+    addEventListener(ev, fn) {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    postMessage(msg) { posted.push(msg); },
+    document: {
+      querySelectorAll: (sel) => (sel === '.bitmovinplayer-container' && hasBitmovin ? [{ player: fakePlayer, querySelector: () => null }] : []),
+      getElementsByTagName: () => [],
+    },
+    performance: { getEntriesByType: () => [] },
+    MutationObserver: class { observe() {} disconnect() {} },
+    setTimeout,
+  };
+  new Function('window', 'location', 'navigator', 'history', 'localStorage', 'document', 'performance', 'MutationObserver', 'setTimeout', intSrc)(
+    fakeWin, fakeWin.location, fakeWin.navigator, fakeWin.history, fakeWin.localStorage, fakeWin.document, fakeWin.performance, fakeWin.MutationObserver, setTimeout
+  );
+  const dispatch = (data) => {
+    for (const fn of (listeners.get('message') || [])) fn({ source: fakeWin, data });
+  };
+
+  dispatch({ type: 'TA_PLAYER_CMD', reqId: 'r0', action: 'seek', value: 250 });
+  assert.deepEqual(posted.pop(), { type: 'TA_PLAYER_CMD_RESULT', reqId: 'r0', handled: false, ok: false, errorName: '' });
+
+  hasBitmovin = true;
+  dispatch({ type: 'TA_PLAYER_CMD', reqId: 'r1', action: 'seek', value: 750 });
+  assert.deepEqual(calls.pop(), ['seek', 600]);
+  assert.equal(posted.pop().handled, true);
+
+  dispatch({ type: 'TA_PLAYER_CMD', reqId: 'r2', action: 'seek_relative', value: -15 });
+  assert.deepEqual(calls.pop(), ['seek', 85]);
+
+  dispatch({ type: 'TA_PLAYER_CMD', reqId: 'r3', action: 'set_volume', value: 0.45 });
+  assert.deepEqual(calls.slice(-2), [['vol', 45], ['unmute']]);
+
+  dispatch({ type: 'TA_PLAYER_CMD', reqId: 'r4', action: 'set_rate', value: 1.75 });
+  assert.deepEqual(calls.pop(), ['speed', 1.75]);
+
+  dispatch({ type: 'TA_PLAYER_CMD', reqId: 'r5', action: 'pause' });
+  assert.deepEqual(calls.pop(), ['pause']);
+
+  dispatch({ type: 'TA_PLAYER_CMD', reqId: 'r6', action: 'play' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(calls.some((c) => c[0] === 'play'));
+  assert.equal(posted.some((m) => m.reqId === 'r6' && m.handled === true && m.ok === true), true);
+});
+
+await test('background.js conecta sem remoteTabs, mantém heartbeat e não faz ping-pong em close(1000,"replaced")', async () => {
+  const wsInstances = [];
+  class FakeWebSocket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    constructor(url) {
+      this.url = url;
+      this.readyState = FakeWebSocket.OPEN;
+      this.sent = [];
+      wsInstances.push(this);
+    }
+    send(raw) { this.sent.push(JSON.parse(raw)); }
+    close(code = 1000, reason = '') {
+      this.readyState = 3;
+      if (this.onclose) this.onclose({ code, reason });
+    }
+  }
+  const fakeChrome = {
+    runtime: {
+      onMessage: { addListener() {} },
+      onInstalled: { addListener() {} },
+      onConnect: { addListener() {} },
+      getURL: (p) => p,
+      sendMessage: async () => ({}),
+    },
+    storage: {
+      local: {
+        get: async () => ({ remoteEnabled: true, remotePort: 18770, settings: {} }),
+        set: async () => {},
+      },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener() {} },
+    },
+    webRequest: { onCompleted: { addListener() {} } },
+    tabs: {
+      onUpdated: { addListener() {} },
+      onRemoved: { addListener() {} },
+      onActivated: { addListener() {} },
+      sendMessage: async () => {},
+      query: async () => [],
+      create: async () => ({ id: 1 }),
+    },
+  };
+  const prevWs = globalThis.WebSocket;
+  const prevSrs = globalThis.AiyoriSRS;
+  globalThis.WebSocket = FakeWebSocket;
+  globalThis.AiyoriSRS = {};
+  try {
+    new Function('chrome', bgSrc)(fakeChrome);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(wsInstances.length, 1, 'deve conectar no cold start mesmo sem remoteTabs');
+    const first = wsInstances[0];
+    first.onopen();
+    // close(1000, 'replaced') não deve agendar reconexão em loop
+    first.close(1000, 'replaced');
+    await new Promise((r) => setTimeout(r, 1800));
+    assert.equal(wsInstances.length, 1, 'não deve reconectar em ping-pong após replaced');
+  } finally {
+    globalThis.WebSocket = prevWs;
+    globalThis.AiyoriSRS = prevSrs;
   }
 });
 

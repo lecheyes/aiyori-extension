@@ -1,0 +1,86 @@
+name: Bug Report
+description: Report a reproducible issue with Aiyori Extension
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! **Please redact any API keys, cookies, or session tokens** before submitting logs or screenshots.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Description
+      description: Clear and concise summary of what went wrong.
+      placeholder: Seeking beyond the buffered range on Crunchyroll stalls the remote player...
+    validations:
+      required: true
+
+  - type: input
+    id: ext_version
+    attributes:
+      label: Extension Version
+      description: Version shown in `brave://extensions` / `chrome://extensions`.
+      placeholder: "2.0.1"
+    validations:
+      required: true
+
+  - type: input
+    id: hub_version
+    attributes:
+      label: Aiyori Hub Version (if applicable)
+      description: Leave blank if not using remote control / SRS sync.
+      placeholder: "2.0.1"
+    validations:
+      required: false
+
+  - type: input
+    id: browser_os
+    attributes:
+      label: Browser & OS
+      description: Browser name/version and operating system.
+      placeholder: Brave 1.xx on Windows 11
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Streaming Platform
+      options:
+        - Crunchyroll
+        - YouTube
+        - Netflix
+        - Prime Video
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open an episode on...
+        2. Enable...
+        3. Trigger...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs Actual Behavior
+      description: Describe what you expected to happen and what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs (Optional)
+      description: Console or service worker logs. Redact all API keys, cookies, and tokens.
+      render: text
+    validations:
+      required: false

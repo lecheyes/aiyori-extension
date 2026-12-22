@@ -440,4 +440,114 @@
     const since = Number(e.data.since) || Date.now();
     for (let i = captured.length - 1; i >= 0; i--) if (!(captured[i].at >= since)) captured.splice(i, 1);
   });
+
+  // Bridge MAIN-world para a API do player Bitmovin (Crunchyroll) — evita deadlock MSE em seek fora do buffer
+  const TA_PLAYER_ACTIONS = new Set([
+    'play', 'pause', 'toggle', 'seek', 'seek_relative', 'set_rate', 'set_volume', 'toggle_mute',
+  ]);
+  function findBitmovinPlayer() {
+    try {
+      const list = document.querySelectorAll('.bitmovinplayer-container');
+      for (const c of list) {
+        const p = c && c.player;
+        if (p && typeof p.seek === 'function' && typeof p.play === 'function' && typeof p.pause === 'function') {
+          return { container: c, player: p };
+        }
+      }
+    } catch (_) { /* ignora */ }
+    return null;
+  }
+  function replyPlayerCmd(reqId, handled, ok, errorName = '') {
+    try {
+      window.postMessage({
+        type: 'TA_PLAYER_CMD_RESULT',
+        reqId: String(reqId || ''),
+        handled: Boolean(handled),
+        ok: Boolean(ok),
+        errorName: String(errorName || ''),
+      }, '*');
+    } catch (_) { /* ignora */ }
+  }
+  window.addEventListener('message', (e) => {
+    if (e.source !== window || !e.data || e.data.type !== 'TA_PLAYER_CMD') return;
+    const { reqId, action, value } = e.data;
+    if (typeof action !== 'string' || !TA_PLAYER_ACTIONS.has(action)) {
+      replyPlayerCmd(reqId, false, false, '');
+      return;
+    }
+    const hit = findBitmovinPlayer();
+    if (!hit) {
+      replyPlayerCmd(reqId, false, false, '');
+      return;
+    }
+    const p = hit.player;
+    const clampVal = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+    const maxDur = () => {
+      try {
+        const d = typeof p.getDuration === 'function' ? Number(p.getDuration()) : NaN;
+        return Number.isFinite(d) && d > 0 ? d : Infinity;
+      } catch (_) {
+        return Infinity;
+      }
+    };
+    const handleMaybePromise = (ret) => {
+      if (ret && typeof ret.then === 'function') {
+        ret.then(
+          () => replyPlayerCmd(reqId, true, true, ''),
+          (err) => replyPlayerCmd(reqId, true, false, (err && err.name) || '')
+        );
+      } else {
+        replyPlayerCmd(reqId, true, true, '');
+      }
+    };
+    try {
+      if (action === 'play') {
+        handleMaybePromise(p.play());
+      } else if (action === 'pause') {
+        p.pause();
+        replyPlayerCmd(reqId, true, true, '');
+      } else if (action === 'toggle') {
+        const v = hit.container.querySelector ? hit.container.querySelector('video') : null;
+        const paused = typeof p.isPaused === 'function' ? Boolean(p.isPaused()) : Boolean(v && v.paused);
+        if (paused) handleMaybePromise(p.play());
+        else { p.pause(); replyPlayerCmd(reqId, true, true, ''); }
+      } else if (action === 'seek') {
+        const t = Number(value);
+        if (Number.isFinite(t)) p.seek(clampVal(t, 0, maxDur()));
+        replyPlayerCmd(reqId, true, true, '');
+      } else if (action === 'seek_relative') {
+        const delta = Number(value);
+        if (Number.isFinite(delta)) {
+          const curRaw = typeof p.getCurrentTime === 'function' ? Number(p.getCurrentTime()) : 0;
+          const cur = Number.isFinite(curRaw) ? curRaw : 0;
+          p.seek(clampVal(cur + delta, 0, maxDur()));
+        }
+        replyPlayerCmd(reqId, true, true, '');
+      } else if (action === 'set_rate') {
+        const rate = Number(value);
+        if (Number.isFinite(rate) && rate > 0 && typeof p.setPlaybackSpeed === 'function') {
+          p.setPlaybackSpeed(clampVal(rate, 0.25, 4));
+        }
+        replyPlayerCmd(reqId, true, true, '');
+      } else if (action === 'set_volume') {
+        const vol = Number(value);
+        if (Number.isFinite(vol)) {
+          const cv = clampVal(vol, 0, 1);
+          if (typeof p.setVolume === 'function') p.setVolume(Math.round(cv * 100));
+          if (cv > 0 && typeof p.isMuted === 'function' && p.isMuted() && typeof p.unmute === 'function') {
+            p.unmute();
+          }
+        }
+        replyPlayerCmd(reqId, true, true, '');
+      } else if (action === 'toggle_mute') {
+        if (typeof p.isMuted === 'function') {
+          if (p.isMuted()) { if (typeof p.unmute === 'function') p.unmute(); }
+          else if (typeof p.mute === 'function') p.mute();
+        }
+        replyPlayerCmd(reqId, true, true, '');
+      }
+    } catch (err) {
+      replyPlayerCmd(reqId, true, false, (err && err.name) || '');
+    }
+  });
 })();

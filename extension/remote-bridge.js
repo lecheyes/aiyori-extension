@@ -8,6 +8,10 @@
   const TIMEUPDATE_THROTTLE_MS = 500;
   const MUTATION_DEBOUNCE_MS = 150;
   const META_POLL_MS = 1000;
+  const META_DEBOUNCE_MS = 200;
+  const BUTTON_SCAN_TTL_MS = 400;
+  const VIDEO_BURST_COALESCE_MS = 50;
+  const PLAYER_CMD_TIMEOUT_MS = 150;
   const CUES_PATCH_DEBOUNCE_MS = 180;
   const RECONNECT_MIN_MS = 1000;
   const RECONNECT_MAX_MS = 15000;
@@ -119,6 +123,7 @@
 
   // Top-frame metadata tracking
   let metaPollTimer = null;
+  let metaDebounceTimer = null;
   let titleObserver = null;
   let lastMetaUrl = '';
   let lastMetaTitle = '';
@@ -133,7 +138,13 @@
   let lastTimeupdateSentAt = 0;
   let lastHasSkipButton = false;
   let lastHasNextEpisode = false;
+  let lastButtonScanAt = 0;
+  let cachedHasSkipButton = false;
+  let cachedHasNextEpisode = false;
+  let lastVideoEmitSig = '';
+  let lastVideoEmitAt = 0;
   let lastCommandSeq = 0;
+  let playerCmdSeq = 0;
 
   // Subtitle / cues forwarding (Phase 2)
   let knownEpisodeId = '';
@@ -320,7 +331,7 @@
       reapplyOnLoadedMetadata(media, transitionKey = '') {
         if (!media || !hasAnyPreference()) return false;
         const key = String(transitionKey || '');
-        if (!needsReapply && key && key === lastReappliedKey) return false;
+        if (!needsReapply && (!key || key === lastReappliedKey)) return false;
         reapplying = true;
         transitionUntil = Math.max(transitionUntil, nowFn() + 1000);
         let changed = false;
@@ -793,6 +804,14 @@
     setTimeout(checkMetaDiff, 250);
   }
 
+  function scheduleMetaDiff() {
+    if (!IS_TOP || !enabled || metaDebounceTimer) return;
+    metaDebounceTimer = setTimeout(() => {
+      metaDebounceTimer = null;
+      checkMetaDiff();
+    }, META_DEBOUNCE_MS);
+  }
+
   function setupTopMetaListeners() {
     if (!IS_TOP) return;
     window.addEventListener('popstate', onHistoryNav);
@@ -800,7 +819,7 @@
     try {
       const head = document.head || document.documentElement;
       if (head && typeof MutationObserver === 'function') {
-        titleObserver = new MutationObserver(() => checkMetaDiff());
+        titleObserver = new MutationObserver(() => scheduleMetaDiff());
         titleObserver.observe(head, { childList: true, subtree: true, characterData: true });
       }
     } catch (_) {
@@ -816,6 +835,10 @@
     if (titleObserver) {
       titleObserver.disconnect();
       titleObserver = null;
+    }
+    if (metaDebounceTimer) {
+      clearTimeout(metaDebounceTimer);
+      metaDebounceTimer = null;
     }
     if (metaPollTimer) {
       clearInterval(metaPollTimer);
@@ -867,10 +890,24 @@
     }
   }
 
+  function invalidateButtonCache() {
+    lastButtonScanAt = 0;
+  }
+
+  function readPlayerButtons(force = false) {
+    const now = Date.now();
+    if (!force && lastButtonScanAt > 0 && (now - lastButtonScanAt) < BUTTON_SCAN_TTL_MS) {
+      return { hasSkip: cachedHasSkipButton, hasNext: cachedHasNextEpisode };
+    }
+    cachedHasSkipButton = Boolean(findSkipButton());
+    cachedHasNextEpisode = Boolean(findNextEpisodeButton());
+    lastButtonScanAt = now;
+    return { hasSkip: cachedHasSkipButton, hasNext: cachedHasNextEpisode };
+  }
+
   function buildVideoPayload(eventName) {
     if (!video) return null;
-    const hasSkip = Boolean(findSkipButton());
-    const hasNext = Boolean(findNextEpisodeButton());
+    const { hasSkip, hasNext } = readPlayerButtons(false);
     lastHasSkipButton = hasSkip;
     lastHasNextEpisode = hasNext;
     return {
@@ -891,9 +928,18 @@
   function emitVideoState(eventName) {
     if (!enabled || !video) return;
     clearTimeupdateTimer();
-    lastTimeupdateSentAt = Date.now();
     const payload = buildVideoPayload(eventName);
-    if (payload) post(payload);
+    if (!payload) return;
+    const now = Date.now();
+    const sig = `${payload.playing ? 1 : 0}|${Math.round(payload.currentTime * 10)}|${payload.playbackRate}|${payload.volume}|${payload.muted ? 1 : 0}|${payload.hasSkipButton ? 1 : 0}|${payload.hasNextEpisode ? 1 : 0}|${payload.lastCommandSeq}`;
+    if (eventName !== 'sync' && eventName !== 'attached' && eventName !== 'ended'
+      && sig === lastVideoEmitSig && (now - lastVideoEmitAt) < VIDEO_BURST_COALESCE_MS) {
+      return;
+    }
+    lastTimeupdateSentAt = now;
+    lastVideoEmitAt = now;
+    lastVideoEmitSig = sig;
+    post(payload);
   }
 
   function onTimeUpdate() {
@@ -931,6 +977,9 @@
 
   function detachVideo() {
     clearTimeupdateTimer();
+    invalidateButtonCache();
+    lastVideoEmitSig = '';
+    lastVideoEmitAt = 0;
     if (!video) return;
     for (const ev of IMMEDIATE_EVENTS) {
       video.removeEventListener(ev, eventHandlers[ev]);
@@ -968,8 +1017,7 @@
       detachVideo();
       post({ type: 'remote:video_gone' });
     } else if (video) {
-      const hasSkip = Boolean(findSkipButton());
-      const hasNext = Boolean(findNextEpisodeButton());
+      const { hasSkip, hasNext } = readPlayerButtons(false);
       if (hasSkip !== lastHasSkipButton || hasNext !== lastHasNextEpisode) {
         emitVideoState('skip_change');
       }
@@ -1044,51 +1092,92 @@
     emitVideoState('command');
   }
 
-  function executeCommand(msg) {
-    if (!video) return;
-    const seqNum = Number(msg.seq);
-    if (Number.isFinite(seqNum)) {
-      lastCommandSeq = Math.trunc(seqNum);
-    }
-    const action = String(msg.action || '');
-    const value = msg.value;
-    const maxDuration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
+  function shouldAcceptCommandSeq(incomingSeq, lastSeq) {
+    const inc = Number(incomingSeq);
+    if (!Number.isFinite(inc) || inc <= 0) return true;
+    const prev = Number.isFinite(Number(lastSeq)) ? Math.trunc(Number(lastSeq)) : 0;
+    return Math.trunc(inc) > prev;
+  }
 
+  function hasBitmovinContainer() {
+    try {
+      return typeof document !== 'undefined'
+        && typeof document.querySelector === 'function'
+        && Boolean(document.querySelector('.bitmovinplayer-container'));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function dispatchMainPlayerCommand(action, value) {
+    return new Promise((resolve) => {
+      if (typeof window === 'undefined' || typeof window.postMessage !== 'function' || typeof window.addEventListener !== 'function') {
+        resolve({ handled: false, ok: false, errorName: '' });
+        return;
+      }
+      playerCmdSeq += 1;
+      const reqId = `ta-pcmd-${Date.now().toString(36)}-${playerCmdSeq}`;
+      let done = false;
+      const finish = (res) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { window.removeEventListener('message', onResult); } catch (_) { /* ignore */ }
+        resolve(res);
+      };
+      const onResult = (e) => {
+        if (e.source !== window || !e.data || e.data.type !== 'TA_PLAYER_CMD_RESULT') return;
+        if (String(e.data.reqId || '') !== reqId) return;
+        finish({
+          handled: Boolean(e.data.handled),
+          ok: Boolean(e.data.ok),
+          errorName: String(e.data.errorName || ''),
+        });
+      };
+      const timer = setTimeout(() => finish({ handled: false, ok: false, errorName: '' }), PLAYER_CMD_TIMEOUT_MS);
+      window.addEventListener('message', onResult);
+      try {
+        window.postMessage({ type: 'TA_PLAYER_CMD', reqId, action, value }, '*');
+      } catch (_) {
+        finish({ handled: false, ok: false, errorName: '' });
+      }
+    });
+  }
+
+  function executeHtml5Fallback(targetVideo, action, value, maxDuration) {
     switch (action) {
       case 'play':
-        tryPlay(video);
+        tryPlay(targetVideo);
         return;
       case 'pause':
-        try { video.pause(); } catch (_) { /* ignore */ }
+        try { targetVideo.pause(); } catch (_) { /* ignore */ }
         break;
       case 'toggle':
-        if (video.paused || video.ended) {
-          tryPlay(video);
+        if (targetVideo.paused || targetVideo.ended) {
+          tryPlay(targetVideo);
           return;
         }
-        try { video.pause(); } catch (_) { /* ignore */ }
+        try { targetVideo.pause(); } catch (_) { /* ignore */ }
         break;
       case 'seek': {
         const t = Number(value);
         if (Number.isFinite(t)) {
-          try { video.currentTime = clamp(t, 0, maxDuration); } catch (_) { /* ignore */ }
+          try { targetVideo.currentTime = clamp(t, 0, maxDuration); } catch (_) { /* ignore */ }
         }
         break;
       }
       case 'seek_relative': {
         const delta = Number(value);
         if (Number.isFinite(delta)) {
-          const base = finiteNum(video.currentTime, 0);
-          try { video.currentTime = clamp(base + delta, 0, maxDuration); } catch (_) { /* ignore */ }
+          const base = finiteNum(targetVideo.currentTime, 0);
+          try { targetVideo.currentTime = clamp(base + delta, 0, maxDuration); } catch (_) { /* ignore */ }
         }
         break;
       }
       case 'set_rate': {
         const rate = Number(value);
         if (Number.isFinite(rate) && rate > 0) {
-          const clamped = clamp(rate, 0.25, 4);
-          prefGuard.recordRemoteRate(clamped);
-          try { video.playbackRate = clamped; } catch (_) { /* ignore */ }
+          try { targetVideo.playbackRate = clamp(rate, 0.25, 4); } catch (_) { /* ignore */ }
         }
         break;
       }
@@ -1096,45 +1185,96 @@
         const vol = Number(value);
         if (Number.isFinite(vol)) {
           const clamped = clamp(vol, 0, 1);
-          const nextMuted = clamped > 0 ? false : Boolean(video.muted);
-          prefGuard.recordRemoteVolume(clamped, nextMuted);
           try {
-            video.volume = clamped;
-            if (clamped > 0 && video.muted) video.muted = false;
+            targetVideo.volume = clamped;
+            if (clamped > 0 && targetVideo.muted) targetVideo.muted = false;
           } catch (_) { /* ignore */ }
         }
         break;
       }
       case 'toggle_mute': {
-        const nextMuted = !video.muted;
-        prefGuard.recordRemoteMute(nextMuted);
-        try { video.muted = nextMuted; } catch (_) { /* ignore */ }
+        try { targetVideo.muted = !targetVideo.muted; } catch (_) { /* ignore */ }
         break;
-      }
-      case 'skip_intro': {
-        const btn = findSkipButton();
-        if (btn) {
-          try { btn.click(); } catch (_) { /* ignore */ }
-        }
-        break;
-      }
-      case 'next_episode': {
-        const nextBtn = findNextEpisodeButton();
-        if (nextBtn) {
-          prefGuard.markEpisodeTransition();
-          try { nextBtn.click(); } catch (_) { /* ignore */ }
-          emitVideoState('command');
-          return;
-        }
-        post({ type: 'remote:next_episode_fallback', seq: lastCommandSeq });
-        emitVideoState('command');
-        return;
       }
       default:
         return;
     }
-
     emitVideoState('command');
+  }
+
+  function executeCommand(msg) {
+    if (!video) return;
+    const seqNum = Number(msg.seq);
+    if (!shouldAcceptCommandSeq(seqNum, lastCommandSeq)) return;
+    if (Number.isFinite(seqNum) && seqNum > 0) {
+      lastCommandSeq = Math.trunc(seqNum);
+    }
+    const action = String(msg.action || '');
+    const value = msg.value;
+    const targetVideo = video;
+    const maxDuration = Number.isFinite(targetVideo.duration) && targetVideo.duration > 0 ? targetVideo.duration : Infinity;
+
+    if (action === 'set_rate') {
+      const rate = Number(value);
+      if (Number.isFinite(rate) && rate > 0) prefGuard.recordRemoteRate(clamp(rate, 0.25, 4));
+    } else if (action === 'set_volume') {
+      const vol = Number(value);
+      if (Number.isFinite(vol)) {
+        const clamped = clamp(vol, 0, 1);
+        prefGuard.recordRemoteVolume(clamped, clamped > 0 ? false : Boolean(targetVideo.muted));
+      }
+    } else if (action === 'toggle_mute') {
+      prefGuard.recordRemoteMute(!targetVideo.muted);
+    }
+
+    if (action === 'skip_intro') {
+      invalidateButtonCache();
+      const btn = findSkipButton();
+      if (btn) {
+        try { btn.click(); } catch (_) { /* ignore */ }
+      }
+      emitVideoState('command');
+      return;
+    }
+    if (action === 'next_episode') {
+      invalidateButtonCache();
+      const nextBtn = findNextEpisodeButton();
+      if (nextBtn) {
+        prefGuard.markEpisodeTransition();
+        try { nextBtn.click(); } catch (_) { /* ignore */ }
+        emitVideoState('command');
+        return;
+      }
+      post({ type: 'remote:next_episode_fallback', seq: lastCommandSeq });
+      emitVideoState('command');
+      return;
+    }
+
+    const isPlayerAction = action === 'play' || action === 'pause' || action === 'toggle'
+      || action === 'seek' || action === 'seek_relative'
+      || action === 'set_rate' || action === 'set_volume' || action === 'toggle_mute';
+    if (!isPlayerAction) return;
+
+    if (hasBitmovinContainer() && typeof window !== 'undefined' && typeof window.postMessage === 'function') {
+      dispatchMainPlayerCommand(action, value).then((res) => {
+        if (!enabled || !video) return;
+        if (res && res.handled) {
+          if (res.errorName === 'NotAllowedError') {
+            post({
+              type: 'remote:notice',
+              code: 'autoplay_blocked',
+              message: 'Reprodução bloqueada pelo navegador (autoplay). Clique no player para liberar.',
+            });
+          }
+          emitVideoState('command');
+          return;
+        }
+        executeHtml5Fallback(video, action, value, Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity);
+      });
+      return;
+    }
+
+    executeHtml5Fallback(targetVideo, action, value, maxDuration);
   }
 
   function executeTopNextEpisode(seq) {
@@ -1303,6 +1443,7 @@
     createPlaybackPreferenceGuard,
     findPlayerFillTarget,
     applyRtcTabFill,
+    shouldAcceptCommandSeq,
   };
   globalThis.AiyoriRemoteBridgeHelpers = exported;
   if (typeof module !== 'undefined' && module.exports) {

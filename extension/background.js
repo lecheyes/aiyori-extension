@@ -1439,6 +1439,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       .then(() => {
         const isConnecting = Boolean(remoteWs && remoteWs.readyState === WebSocket.CONNECTING);
         if (remoteConfig.enabled && !remoteWsConnected && !isConnecting) {
+          remoteReplacedByPeer = false;
           remoteBackoffMs = REMOTE_BACKOFF_MIN;
           connectRemoteWs();
         }
@@ -1672,6 +1673,18 @@ if (chrome.alarms && chrome.alarms.onAlarm) {
         return;
       }
       if (!remoteWs || remoteWs.readyState !== WebSocket.OPEN) {
+        if (remoteReplacedByPeer) {
+          fetch(`http://127.0.0.1:${remoteConfig.port}/api/remote/status`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((st) => {
+              if (!st || !st.producer_connected) {
+                remoteReplacedByPeer = false;
+                connectRemoteWs();
+              }
+            })
+            .catch(() => {});
+          return;
+        }
         connectRemoteWs();
         return;
       }
@@ -1684,9 +1697,15 @@ async function handleSetProviderCommand(rawProvider) {
   const prov = typeof rawProvider === 'string' ? rawProvider.trim() : '';
   if (!Object.prototype.hasOwnProperty.call(PROVIDERS, prov)) return false;
   const current = await getSettings();
+  const keys = (current && current.llmKeys && typeof current.llmKeys === 'object') ? current.llmKeys : {};
+  const configured = prov === 'offline' || Boolean(String(keys[prov] || '').trim());
   const next = { ...current, llmProvider: prov, llmBaseUrl: '', llmModel: '' };
   await chrome.storage.local.set({ settings: next });
-  remoteSwLastError = null;
+  if (activeRemoteTabId != null) {
+    const st = remoteTabs.get(activeRemoteTabId);
+    if (st && st.extInfo) st.extInfo.lastError = null;
+  }
+  remoteSwLastError = configured ? null : sanitizeExtError({ code: 'no_key', message: '', at: Date.now() });
   await sendExtState();
   return true;
 }
@@ -1789,6 +1808,8 @@ let remoteReconnectTimer = null;
 let remoteHeartbeatTimer = null;
 let remoteBackoffMs = REMOTE_BACKOFF_MIN;
 let remoteAwaitingPong = false;
+let remoteReplacedByPeer = false;
+let lastReplacedReclaimAt = 0;
 
 // Estado WebRTC (Fase 4 — captura de aba via Offscreen Document)
 const RTC_OFFSCREEN_PATH = 'offscreen.html';
@@ -2030,6 +2051,7 @@ function loadRemoteConfig() {
 }
 const remoteConfigReady = loadRemoteConfig().then(() => {
   syncRemoteKeepalive();
+  if (remoteConfig.enabled) connectRemoteWs();
 });
 
 function notifyRemoteState() {
@@ -2264,14 +2286,14 @@ function stopRemoteHeartbeat() {
 }
 
 function syncRemoteHeartbeat() {
-  if (!remoteWsConnected || remoteTabs.size === 0) {
+  if (!remoteWsConnected || !remoteConfig.enabled) {
     stopRemoteHeartbeat();
     return;
   }
   if (remoteHeartbeatTimer) return;
   remoteAwaitingPong = false;
   remoteHeartbeatTimer = setInterval(() => {
-    if (!remoteWsConnected || !remoteWs || remoteWs.readyState !== WebSocket.OPEN || remoteTabs.size === 0) {
+    if (!remoteWsConnected || !remoteWs || remoteWs.readyState !== WebSocket.OPEN || !remoteConfig.enabled) {
       stopRemoteHeartbeat();
       return;
     }
@@ -2293,7 +2315,7 @@ function clearRemoteReconnectTimer() {
 }
 
 function scheduleRemoteReconnect() {
-  if (!remoteConfig.enabled || remoteTabs.size === 0 || remoteReconnectTimer) return;
+  if (!remoteConfig.enabled || remoteReplacedByPeer || remoteReconnectTimer) return;
   const jitter = Math.floor(remoteBackoffMs * 0.15 * Math.random());
   const delay = remoteBackoffMs + jitter;
   remoteBackoffMs = Math.min(REMOTE_BACKOFF_MAX, remoteBackoffMs * 2);
@@ -2354,6 +2376,9 @@ function handleRemoteWsMessage(raw) {
     if (action === 'retranslate' || action === 'clear_sub_cache' || action === 'select_track') {
       if (action === 'retranslate' || action === 'clear_sub_cache') {
         remoteSwLastError = null;
+        const stExt = remoteTabs.get(activeRemoteTabId);
+        if (stExt && stExt.extInfo) stExt.extInfo.lastError = null;
+        sendExtState().catch(() => {});
       }
       postToRemoteTab(
         activeRemoteTabId,
@@ -2413,6 +2438,7 @@ function connectRemoteWs() {
   if (remoteWs && (remoteWs.readyState === WebSocket.OPEN || remoteWs.readyState === WebSocket.CONNECTING)) {
     return;
   }
+  remoteReplacedByPeer = false;
   clearRemoteReconnectTimer();
   let ws;
   try {
@@ -2444,8 +2470,10 @@ function connectRemoteWs() {
     // Silent by design when Aiyori Hub is closed.
   };
 
-  ws.onclose = () => {
+  ws.onclose = (ev) => {
     if (remoteWs !== ws) return;
+    const code = ev ? ev.code : 0;
+    const reason = ev ? String(ev.reason || '') : '';
     remoteWs = null;
     remoteWsConnected = false;
     stopRemoteHeartbeat();
@@ -2453,7 +2481,11 @@ function connectRemoteWs() {
       stopRtcStream('hub_disconnected').catch(() => {});
     }
     notifyRemoteState();
-    if (remoteConfig.enabled && remoteTabs.size > 0) {
+    if (code === 1000 && reason === 'replaced') {
+      remoteReplacedByPeer = true;
+      return;
+    }
+    if (remoteConfig.enabled) {
       scheduleRemoteReconnect();
     }
   };
@@ -2615,6 +2647,14 @@ if (chrome.runtime && chrome.runtime.onConnect) chrome.runtime.onConnect.addList
       }
       if (switchedTab) syncFullTabToHub(tabId);
       else if (tabId === activeRemoteTabId) sendStateSyncForTab(tabId);
+      if (remoteReplacedByPeer && !remoteWsConnected && (evName === 'play' || evName === 'playing' || evName === 'seeked')) {
+        const now = Date.now();
+        if (now - lastReplacedReclaimAt > 5000) {
+          lastReplacedReclaimAt = now;
+          remoteReplacedByPeer = false;
+          connectRemoteWs();
+        }
+      }
       return;
     }
 
@@ -2696,6 +2736,14 @@ if (chrome.runtime && chrome.runtime.onConnect) chrome.runtime.onConnect.addList
 if (chrome.tabs && chrome.tabs.onActivated) chrome.tabs.onActivated.addListener((activeInfo) => {
   if (!activeInfo || activeInfo.tabId == null) return;
   if (!remoteTabs.has(activeInfo.tabId)) return;
+  if (remoteReplacedByPeer && !remoteWsConnected) {
+    const now = Date.now();
+    if (now - lastReplacedReclaimAt > 5000) {
+      lastReplacedReclaimAt = now;
+      remoteReplacedByPeer = false;
+      connectRemoteWs();
+    }
+  }
   if (activeRemoteTabId === activeInfo.tabId) return;
   activeRemoteTabId = activeInfo.tabId;
   syncFullTabToHub(activeRemoteTabId);
@@ -2738,6 +2786,7 @@ if (chrome.storage && chrome.storage.onChanged) chrome.storage.onChanged.addList
     disconnectRemoteWs(true);
     return;
   }
+  remoteReplacedByPeer = false;
   remoteBackoffMs = REMOTE_BACKOFF_MIN;
   disconnectRemoteWs(false);
   connectRemoteWs();

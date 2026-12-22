@@ -1,0 +1,41 @@
+name: Feature Request
+description: Suggest an improvement or new feature for Aiyori Extension
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Translation / LLM
+        - Immersion Study Mode & SRS
+        - Crunchyroll Remote / WebRTC
+        - Localization
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What problem or limitation are you running into?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior or UX you would like to see.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Optional notes on workarounds or alternative approaches.
+    validations:
+      required: false
