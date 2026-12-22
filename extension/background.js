@@ -1525,7 +1525,13 @@ const REMOTE_ALLOWED_ACTIONS = new Set([
   'set_provider',
   'select_track',
   'sync_srs',
+  'switch_audio_version',
+  'set_target_lang',
 ]);
+const REMOTE_ALLOWED_TARGET_LANGS = new Set([
+  'pt-BR', 'en', 'es', 'ja', 'fr', 'de', 'it', 'ko', 'zh-CN', 'ru',
+]);
+const REMOTE_PONG_STALE_MS = 15000;
 const REMOTE_KEEPALIVE_ALARM = 'aiyori-remote-keepalive';
 const REMOTE_SECRET_RE = /(AIza[0-9A-Za-z_-]{10,}|gsk_[0-9A-Za-z_-]{10,}|sk-[0-9A-Za-z_-]{10,}|Bearer\s+[0-9A-Za-z._-]{8,})/gi;
 let remoteKeepaliveActive = false;
@@ -1623,6 +1629,7 @@ function buildSanitizedExtStatePure(settings, tabExt, keepalive, swLastError) {
     type: 'ext_state',
     provider: activeProv,
     providers,
+    targetLang: REMOTE_ALLOWED_TARGET_LANGS.has(s.targetLang) ? s.targetLang : 'pt-BR',
     tracks: sanitizeExtTrackList(tabExt && tabExt.tracks),
     cacheHit: Boolean(tabExt && tabExt.cacheHit),
     keepalive: Boolean(keepalive),
@@ -1688,6 +1695,16 @@ if (chrome.alarms && chrome.alarms.onAlarm) {
         connectRemoteWs();
         return;
       }
+      if (remoteAwaitingPong && (Date.now() - remoteLastPongAt) > REMOTE_PONG_STALE_MS) {
+        const stale = remoteWs;
+        remoteWs = null;
+        remoteWsConnected = false;
+        stopRemoteHeartbeat();
+        try { stale.close(); } catch (_) { /* ignore */ }
+        connectRemoteWs();
+        return;
+      }
+      remoteAwaitingPong = true;
       sendRemoteJson({ type: 'ping' });
     });
   });
@@ -1708,6 +1725,63 @@ async function handleSetProviderCommand(rawProvider) {
   remoteSwLastError = configured ? null : sanitizeExtError({ code: 'no_key', message: '', at: Date.now() });
   await sendExtState();
   return true;
+}
+
+async function handleSetTargetLangCommand(rawLang) {
+  const lang = typeof rawLang === 'string' ? rawLang.trim() : '';
+  if (!REMOTE_ALLOWED_TARGET_LANGS.has(lang)) return false;
+  const current = await getSettings();
+  const next = { ...current, targetLang: lang };
+  await chrome.storage.local.set({ settings: next });
+  remoteSwLastError = null;
+  const tabId = await recoverActiveRemoteTab();
+  if (tabId != null) {
+    const stExt = remoteTabs.get(tabId);
+    if (stExt && stExt.extInfo) stExt.extInfo.lastError = null;
+    await dispatchExtActionToTab(tabId, { type: 'remote:ext_action', action: 'set_target_lang', value: { targetLang: lang } });
+  }
+  await sendExtState();
+  return true;
+}
+
+async function handleSwitchAudioVersionCommand(value) {
+  if (!value || typeof value !== 'object') return { ok: false, reason: 'invalid_value' };
+  const rawUrl = value.url;
+  if (!isValidCrWatchUrl(rawUrl)) {
+    sendRemoteJson({ type: 'notice', code: 'invalid_episode_url', message: '' });
+    return { ok: false, reason: 'invalid_url' };
+  }
+  const url = String(rawUrl).trim();
+  const guid = typeof value.guid === 'string' ? value.guid.trim().toUpperCase().slice(0, 32) : '';
+  let targetTabId = await recoverActiveRemoteTab();
+  if (targetTabId != null) {
+    const prepMsg = { type: 'remote:prepare_audio_switch', targetGuid: guid };
+    const st = remoteTabs.get(targetTabId);
+    if (st && st.ports && st.ports.size > 0) {
+      postToRemoteTab(targetTabId, prepMsg, true);
+    }
+    if (chrome.tabs && typeof chrome.tabs.sendMessage === 'function') {
+      await Promise.race([
+        chrome.tabs.sendMessage(targetTabId, prepMsg).catch(() => null),
+        new Promise((resolve) => setTimeout(resolve, 250)),
+      ]);
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+    if (chrome.tabs && typeof chrome.tabs.update === 'function') {
+      try {
+        await chrome.tabs.update(targetTabId, { url, active: true });
+        return { ok: true, tabId: targetTabId };
+      } catch (_) { /* fallback below */ }
+    }
+  }
+  if (chrome.tabs && typeof chrome.tabs.create === 'function') {
+    try {
+      const created = await chrome.tabs.create({ url, active: true });
+      return { ok: true, tabId: created && typeof created.id === 'number' ? created.id : null };
+    } catch (_) { /* ignore */ }
+  }
+  return { ok: false, reason: 'tab_error' };
 }
 const CR_WATCH_URL_FALLBACK_RE = /^https:\/\/www\.crunchyroll\.com\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?watch\/[A-Za-z0-9]{4,32}(?:\/[A-Za-z0-9._-]+)?$/;
 
@@ -1763,7 +1837,7 @@ async function handleOpenEpisodeCommand(rawUrl) {
 // Allowlist de ops do catálogo Crunchyroll aceitos via /ws/remote (espelha hub ALLOWED_CR_OPS).
 const CR_REMOTE_OPS = new Set([
   'continue_watching', 'watchlist', 'search', 'series_seasons', 'season_episodes',
-  'browse', 'categories',
+  'browse', 'categories', 'episode_versions',
 ]);
 
 async function handleCrCatalogRequest(msg) {
@@ -1819,6 +1893,7 @@ let remoteReconnectTimer = null;
 let remoteHeartbeatTimer = null;
 let remoteBackoffMs = REMOTE_BACKOFF_MIN;
 let remoteAwaitingPong = false;
+let remoteLastPongAt = 0;
 let remoteReplacedByPeer = false;
 let lastReplacedReclaimAt = 0;
 
@@ -2161,16 +2236,18 @@ function resolveTabEpisodeId(st, hint) {
   return st.episodeId || '';
 }
 
-function sendCuesSyncForTab(tabId, mode, cuesList) {
+function sendCuesSyncForTab(tabId, mode, cuesList, forceClear = false) {
   const st = remoteTabs.get(tabId);
   if (!st) return;
-  sendRemoteJson({
+  const payload = {
     type: 'cues_sync',
     episodeId: String(st.episodeId || ''),
     mode: mode === 'patch' ? 'patch' : 'full',
     version: st.cuesVersion,
     cues: cuesList,
-  });
+  };
+  if (forceClear) payload.forceClear = true;
+  sendRemoteJson(payload);
 }
 
 function sendSubtitleStateForTab(tabId) {
@@ -2360,6 +2437,7 @@ function handleRemoteWsMessage(raw) {
   if (!msg || typeof msg.type !== 'string') return;
   if (msg.type === 'pong') {
     remoteAwaitingPong = false;
+    remoteLastPongAt = Date.now();
     return;
   }
   if (msg.type === 'ping') {
@@ -2374,48 +2452,31 @@ function handleRemoteWsMessage(raw) {
       handleOpenEpisodeCommand(url).catch(() => {});
       return;
     }
+    if (action === 'switch_audio_version') {
+      handleSwitchAudioVersionCommand(msg.value).catch(() => {});
+      return;
+    }
     if (action === 'set_provider') {
       const prov = msg.value && typeof msg.value === 'object' ? msg.value.provider : '';
       handleSetProviderCommand(prov).catch(() => {});
+      return;
+    }
+    if (action === 'set_target_lang') {
+      const lang = msg.value && typeof msg.value === 'object' ? msg.value.targetLang : '';
+      handleSetTargetLangCommand(lang).catch(() => {});
       return;
     }
     if (action === 'sync_srs') {
       runSrsSync().catch(() => {});
       return;
     }
-    if (activeRemoteTabId == null || !remoteTabs.has(activeRemoteTabId)) return;
-    if (action === 'retranslate' || action === 'clear_sub_cache' || action === 'select_track') {
-      if (action === 'retranslate' || action === 'clear_sub_cache') {
-        remoteSwLastError = null;
-        const stExt = remoteTabs.get(activeRemoteTabId);
-        if (stExt && stExt.extInfo) stExt.extInfo.lastError = null;
-        sendExtState().catch(() => {});
-      }
-      postToRemoteTab(
-        activeRemoteTabId,
-        { type: 'remote:ext_action', seq: msg.seq, action, value: msg.value },
-        true
-      );
+    if (activeRemoteTabId == null || !remoteTabs.has(activeRemoteTabId)) {
+      recoverActiveRemoteTab().then((tabId) => {
+        if (tabId != null) dispatchRemoteCommandToTab(tabId, msg).catch(() => {});
+      }).catch(() => {});
       return;
     }
-    if (action === 'next_episode') {
-      const st = remoteTabs.get(activeRemoteTabId);
-      if (st && st.videoFrameId != null && st.ports.has(st.videoFrameId)) {
-        postToRemoteTab(
-          activeRemoteTabId,
-          { type: 'remote:command', seq: msg.seq, action, value: msg.value },
-          true
-        );
-      } else {
-        triggerTopNextEpisodeFallback(activeRemoteTabId, msg.seq);
-      }
-      return;
-    }
-    postToRemoteTab(
-      activeRemoteTabId,
-      { type: 'remote:command', seq: msg.seq, action, value: msg.value },
-      true
-    );
+    dispatchRemoteCommandToTab(activeRemoteTabId, msg).catch(() => {});
     return;
   }
   if (msg.type === 'rtc_join') {
@@ -2444,6 +2505,81 @@ function handleRemoteWsMessage(raw) {
   }
 }
 
+function dispatchExtActionToTab(tabId, payload) {
+  const st = remoteTabs.get(tabId);
+  if (st && st.ports && st.ports.size > 0) {
+    postToRemoteTab(tabId, payload, true);
+    return Promise.resolve(true);
+  }
+  if (chrome.tabs && typeof chrome.tabs.sendMessage === 'function') {
+    return chrome.tabs.sendMessage(tabId, payload).then(() => true).catch(() => false);
+  }
+  return Promise.resolve(false);
+}
+
+async function recoverActiveRemoteTab() {
+  if (activeRemoteTabId != null && remoteTabs.has(activeRemoteTabId)) {
+    return activeRemoteTabId;
+  }
+  if (!chrome.tabs || typeof chrome.tabs.query !== 'function') return null;
+  let tabs = [];
+  try {
+    tabs = await chrome.tabs.query({ url: '*://*.crunchyroll.com/watch/*' });
+    if (!Array.isArray(tabs) || !tabs.length) {
+      tabs = await chrome.tabs.query({ url: '*://*.crunchyroll.com/*' });
+    }
+  } catch (_) {
+    return null;
+  }
+  if (!Array.isArray(tabs) || !tabs.length) return null;
+  const chosen = tabs.find((t) => t && t.audible) || tabs.find((t) => t && t.active) || tabs[0];
+  if (!chosen || typeof chosen.id !== 'number') return null;
+  const tabId = chosen.id;
+  getOrCreateRemoteTab(tabId, chosen.url || '');
+  activeRemoteTabId = tabId;
+  if (typeof chrome.tabs.sendMessage === 'function') {
+    chrome.tabs.sendMessage(tabId, { type: 'remote:sw_wakeup' }).catch(() => {});
+  }
+  return tabId;
+}
+
+async function dispatchRemoteCommandToTab(tabId, msg) {
+  const action = String(msg.action || '');
+  const controllerId = typeof msg.controllerId === 'string' ? msg.controllerId.slice(0, 64) : '';
+  if (action === 'retranslate' || action === 'clear_sub_cache' || action === 'select_track') {
+    if (action === 'retranslate' || action === 'clear_sub_cache') {
+      remoteSwLastError = null;
+      const stExt = remoteTabs.get(tabId);
+      if (stExt && stExt.extInfo) stExt.extInfo.lastError = null;
+      sendExtState().catch(() => {});
+    }
+    const extPayload = { type: 'remote:ext_action', seq: msg.seq, action, value: msg.value };
+    if (controllerId) extPayload.controllerId = controllerId;
+    await dispatchExtActionToTab(tabId, extPayload);
+    return;
+  }
+  const st = remoteTabs.get(tabId);
+  const cmdPayload = { type: 'remote:command', seq: msg.seq, action, value: msg.value };
+  if (controllerId) cmdPayload.controllerId = controllerId;
+  if (action === 'next_episode') {
+    if (st && st.videoFrameId != null && st.ports.has(st.videoFrameId)) {
+      postToRemoteTab(tabId, cmdPayload, true);
+    } else if (st && st.ports && st.ports.size > 0) {
+      triggerTopNextEpisodeFallback(tabId, msg.seq);
+    } else if (chrome.tabs && typeof chrome.tabs.sendMessage === 'function') {
+      chrome.tabs.sendMessage(tabId, cmdPayload).catch(() => {});
+    }
+    return;
+  }
+  if (st && st.ports && st.ports.size > 0) {
+    postToRemoteTab(tabId, cmdPayload, true);
+    return;
+  }
+  if (chrome.tabs && typeof chrome.tabs.sendMessage === 'function') {
+    chrome.tabs.sendMessage(tabId, cmdPayload).catch(() => {});
+  }
+}
+
 function connectRemoteWs() {
   if (!remoteConfig.enabled) return;
   if (remoteWs && (remoteWs.readyState === WebSocket.OPEN || remoteWs.readyState === WebSocket.CONNECTING)) {
@@ -2465,6 +2601,7 @@ function connectRemoteWs() {
     remoteWsConnected = true;
     remoteBackoffMs = REMOTE_BACKOFF_MIN;
     remoteAwaitingPong = false;
+    remoteLastPongAt = Date.now();
     notifyRemoteState();
     syncRemoteHeartbeat();
     if (activeRemoteTabId != null) syncFullTabToHub(activeRemoteTabId);
@@ -2563,7 +2700,7 @@ if (chrome.runtime && chrome.runtime.onConnect) chrome.runtime.onConnect.addList
             sendStateSyncForTab(tabId);
             if (st.subtitleState) sendSubtitleStateForTab(tabId);
             st.cuesVersion += 1;
-            sendCuesSyncForTab(tabId, 'full', []);
+            sendCuesSyncForTab(tabId, 'full', [], true);
           }
           return;
         }
@@ -2593,6 +2730,9 @@ if (chrome.runtime && chrome.runtime.onConnect) chrome.runtime.onConnect.addList
         if (tabId === activeRemoteTabId) sendCuesSyncForTab(tabId, 'patch', changed);
         return;
       }
+      if (rawList.length === 0 && !msg.forceClear && st.cues.size > 0 && (!ep || ep === st.episodeId)) {
+        return;
+      }
       st.cues.clear();
       for (const rawCue of rawList) {
         if (st.cues.size >= REMOTE_MAX_CUES) break;
@@ -2602,7 +2742,7 @@ if (chrome.runtime && chrome.runtime.onConnect) chrome.runtime.onConnect.addList
       }
       st.hasCues = true;
       st.cuesVersion += 1;
-      if (tabId === activeRemoteTabId) sendCuesSyncForTab(tabId, 'full', sortedRemoteCues(st));
+      if (tabId === activeRemoteTabId) sendCuesSyncForTab(tabId, 'full', sortedRemoteCues(st), Boolean(msg.forceClear));
       return;
     }
 

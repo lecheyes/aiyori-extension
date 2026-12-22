@@ -2,34 +2,34 @@
 
 **English** · [Português (Brasil)](README.pt-BR.md) · [Aiyori Hub](https://github.com/lecheyes/Aiyori-Hub)
 
-[![Latest Release](https://img.shields.io/badge/release-v2.1.0-blue.svg)](https://github.com/lecheyes/aiyori-extension/releases/latest)
+[![Latest Release](https://img.shields.io/badge/release-v2.2.0-blue.svg)](https://github.com/lecheyes/aiyori-extension/releases/latest)
 [![Manifest V3](https://img.shields.io/badge/manifest-V3-brightgreen.svg)](https://developer.chrome.com/docs/extensions/develop/migrate/what-is-mv3)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
-[![Companion](https://img.shields.io/badge/companion-Aiyori%20Hub%20v2.1.0-purple.svg)](https://github.com/lecheyes/Aiyori-Hub)
+[![Companion](https://img.shields.io/badge/companion-Aiyori%20Hub%20v2.2.0-purple.svg)](https://github.com/lecheyes/Aiyori-Hub)
 
-**Aiyori** is a **Manifest V3** browser extension for **Brave**, **Chrome**, and **Edge** delivering bilingual anime subtitles, AI-powered translation with automatic fallback, an **Immersion Study Mode** with built-in **SRS flashcards**, and a **Crunchyroll Remote Control & WebRTC Streaming** bridge paired with [**Aiyori Hub `v2.1.0`**](https://github.com/lecheyes/Aiyori-Hub).
+**Aiyori** is a **Manifest V3** browser extension for **Brave**, **Chrome**, and **Edge** delivering bilingual anime subtitles, AI-powered translation with automatic fallback, an **Immersion Study Mode** with built-in **SRS flashcards**, and a **Crunchyroll Remote Control & WebRTC Streaming** bridge paired with [**Aiyori Hub `v2.2.0`**](https://github.com/lecheyes/Aiyori-Hub).
 
-> **Compatibility:** This release is paired with **Aiyori Hub `v2.1.0`** (`http://127.0.0.1:18770`).
+> **Compatibility:** This release is paired with **Aiyori Hub `v2.2.0`** (`http://127.0.0.1:18770`).
 
 ## Features
 
 - **AI Subtitle Translation:** Real-time translation via **Gemini**, **Groq**, **OpenRouter**, **xAI**, and offline fallback. Includes sliding context and mini-glossary continuity across batches (`llm-context.js`), automatic failover on `429`, `503`, or timeout to the next configured provider, and explicit `no_key` reporting when no API key is configured.
 - **Immersion Study Mode (PC):** Larger study-language line paired with a subtle support translation, **Spoiler Mode** (`Alt+S`) that reveals the translation only while paused with `0px` layout shift, native caption toggle (`Alt+N`), and AI full-sentence explanations.
 - **Built-in SRS Flashcards & Hub Sync:** Create and review flashcards directly inside the extension with bidirectional synchronization against Aiyori Hub (`POST /api/srs/sync`), `(word, lang)` deduplication, `updatedAt` conflict resolution, and tombstone (`deletedAt`) deletions.
-- **Crunchyroll Catalog & Bitmovin `MAIN`-World Remote Control:** Browse *Explore / Browse* (`popular`, `new`, `simulcast` with genre filtering), *Continue Watching*, *Watchlist*, *Search*, *Seasons → Episodes*, and launch episodes (`open_episode`) from your phone. Playback commands (`play`, `pause`, `toggle`, `seek`, `seek_relative`, `set_rate`, `set_volume`, `toggle_mute`) route directly through the Bitmovin player API in the `MAIN` world with automatic HTML5 `<video>` fallback to prevent MSE deadlocks on out-of-buffer seeks.
+- **Crunchyroll Catalog & Bitmovin `MAIN`-World Remote Control:** Browse *Explore / Browse* (`popular`, `new`, `simulcast` with genre filtering), *Continue Watching*, *Watchlist*, *Search*, *Seasons → Episodes*, and launch episodes (`open_episode`) from your phone. Switch audio versions (`episode_versions` / `switch_audio_version`), source subtitle tracks (`select_track`), and AI target languages (`set_target_lang`) mid-playback. Playback commands (`play`, `pause`, `toggle`, `seek`, `seek_relative`, `skip_intro` with `+1:30` fallback and safe end-of-episode clamp, `set_rate`, `set_volume`, `toggle_mute`) route directly through the Bitmovin player API in the `MAIN` world with automatic HTML5 `<video>` fallback to prevent MSE deadlocks on out-of-buffer seeks.
 - **WebRTC Streaming & MV3 Keepalive:** Stream up to **`1080p`** (`1080p | 720p | 480p`) with clean, voice-filter-free audio (`128 kbps`), automatic Bitmovin `tabfill`, and a `chrome.alarms` keepalive that runs only while remote control is enabled.
 - **10-Language Localization:** Full UI parity across `de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `pt-BR`, `ru`, and `zh-CN`.
 
 ## Installation
 
-1. Download **`aiyori-extension-v2.1.0.zip`** from the [Releases page](https://github.com/lecheyes/aiyori-extension/releases/latest) and extract it to a permanent folder (or use the `extension/` folder from this repository directly).
+1. Download **`aiyori-extension-v2.2.0.zip`** from the [Releases page](https://github.com/lecheyes/aiyori-extension/releases/latest) and extract it to a permanent folder (or use the `extension/` folder from this repository directly).
 2. Open `brave://extensions` (or `chrome://extensions` / `edge://extensions`).
 3. Enable **Developer mode**.
 4. Click **Load unpacked** and select the folder containing `manifest.json`.
 5. When upgrading from `v1.0.0`, the browser may prompt you to reload or re-confirm the extension due to the `alarms` permission.
 
 ### Pairing with Aiyori Hub
-1. Start **Aiyori Hub `v2.1.0`** locally (`http://127.0.0.1:18770`).
+1. Start **Aiyori Hub `v2.2.0`** locally (`http://127.0.0.1:18770`).
 2. Open the Aiyori extension popup → **Remote Control** settings and enable the bridge to connect to `/ws/remote`.
 3. Open `#/remote` on your phone (paired via the Hub) to browse Crunchyroll, control playback, switch providers/tracks, and stream video.
 

@@ -4,6 +4,18 @@ All notable changes to the **Aiyori** browser extension are documented in this f
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-22
+
+### Added
+- **Crunchyroll audio, subtitle & AI target language switching:** Added `episode_versions`, `switch_audio_version` (preserving playback position, volume, and rate), `select_track`, and `set_target_lang` across `cr-catalog.js`, `background.js`, `content.js`, and `remote-bridge.js`.
+- **Skip Intro `+1:30` Bitmovin fallback:** Triggers the native Crunchyroll skip button when present, or safely jumps `+90s` via the Bitmovin `MAIN`-world bridge with end-of-episode clamping at `duration - 1`.
+
+### Fixed
+- **Long-session subtitle stability & reconnect resilience:** Verified zero cue loss or empty-interval flashes over continuous playback, safe `seq=1` controller reconnects, out-of-buffer MSE seek recovery, and clean `no_key` warning reporting.
+
+### Upgrade Notes
+- Paired with **Aiyori Hub `v2.2.0`**.
+
 ## [2.1.0] - 2026-12-22
 
 ### Added

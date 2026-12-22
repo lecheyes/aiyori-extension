@@ -38,12 +38,14 @@
   ];
 
   const SKIP_SELECTORS = [
-    '[data-testid="skipButton"]',
-    '[data-testid="skip-button"]',
-    '[data-testid="vilos-skip_intro_button"]',
-    '[data-testid*="skip"]',
-    '[class*="skip-button"]',
-    '[class*="skipButton"]',
+    'button[data-testid="skipButton"]',
+    'button[data-testid="skip-button"]',
+    'button[data-testid="vilos-skip_intro_button"]',
+    '[role="button"][data-testid="vilos-skip_intro_button"]',
+    'button[data-testid*="skip" i]',
+    '[role="button"][data-testid*="skip" i]',
+    'button[class*="skip-button" i]',
+    'button[class*="skipButton" i]',
   ];
 
   const SKIP_TEXT_RE = /^(skip(\s+(intro|opening|recap|credits|ending|op|ed))?|pular(\s+(abertura|intro|introdu[çc][ãa]o|resumo|encerramento|cr[ée]ditos))?|saltar(\s+(intro|introducci[óo]n|apertura|resumen))?)$/i;
@@ -101,6 +103,10 @@
   const VALID_SUB_STATUS = new Set(['waiting_track', 'translating', 'ready']);
   const TRANSITION_GUARD_MS = 2500;
   const PLAYBACK_PREFS_STORAGE_KEY = 'aiyori-remote-playback-prefs';
+  const AUDIO_HANDOFF_STORAGE_KEY = 'aiyori_remote_audio_handoff_v1';
+  const AUDIO_HANDOFF_TTL_MS = 30000;
+  const SEQ_RESET_WINDOW_MS = 5000;
+  const SKIP_INTRO_FALLBACK_SEC = 90;
   const RTC_TABFILL_CLASS = 'aiyori-rtc-tabfill';
   const RTC_PLAYER_FILL_CLASS = 'aiyori-rtc-player-fill';
 
@@ -145,6 +151,7 @@
   let lastVideoEmitAt = 0;
   let lastCommandSeq = 0;
   let playerCmdSeq = 0;
+  let pendingAudioHandoff = null;
 
   // Subtitle / cues forwarding (Phase 2)
   let knownEpisodeId = '';
@@ -442,9 +449,10 @@
     const mode = d.mode === 'patch' ? 'patch' : 'full';
     const ep = resolveEpisodeId(d.episodeId);
     const cues = Array.isArray(d.cues) ? d.cues : [];
+    const forceClear = Boolean(d.forceClear);
     if (mode === 'full') {
       clearPendingPatch();
-      post({ type: 'remote:cues', mode: 'full', episodeId: ep, cues });
+      post({ type: 'remote:cues', mode: 'full', episodeId: ep, cues, forceClear });
       return;
     }
     if (ep) pendingPatchEpId = ep;
@@ -507,17 +515,28 @@
     }
   }
 
+  function isClickableSkipCandidate(el) {
+    if (!el || !isElementVisible(el)) return false;
+    const tag = String(el.tagName || '').toUpperCase();
+    const role = String(getAttr(el, 'role') || '').toLowerCase();
+    if (tag !== 'BUTTON' && tag !== 'A' && role !== 'button') return false;
+    if (String(getAttr(el, 'aria-disabled') || '').toLowerCase() === 'true') return false;
+    const tid = String(getAttr(el, 'data-testid') || '').toLowerCase();
+    if (tid.includes('icon')) return false;
+    return true;
+  }
+
   function findSkipButton() {
     try {
       for (const sel of SKIP_SELECTORS) {
         const list = document.querySelectorAll(sel);
         for (const el of list) {
-          if (isElementVisible(el)) return el;
+          if (isClickableSkipCandidate(el)) return el;
         }
       }
       const buttons = document.querySelectorAll('button, [role="button"]');
       for (const btn of buttons) {
-        if (!isElementVisible(btn)) continue;
+        if (!isClickableSkipCandidate(btn)) continue;
         const text = String(btn.textContent || '').trim().replace(/\s+/g, ' ');
         const aria = String(btn.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ');
         if ((text && text.length <= 40 && SKIP_TEXT_RE.test(text))
@@ -966,6 +985,7 @@
           ? ''
           : `${knownEpisodeId}|${video.currentSrc || video.src || ''}|${finiteNum(video.duration, 0)}`;
         prefGuard.reapplyOnLoadedMetadata(video, transKey);
+        if (ev === 'loadedmetadata' || ev === 'play' || ev === 'playing') applyPendingAudioHandoff(video);
       } else if ((ev === 'volumechange' || ev === 'ratechange') && video) {
         if (!prefGuard.onManualMediaChange(video)) {
           prefGuard.reapplyIfInTransition(video);
@@ -1002,6 +1022,7 @@
     if (video.readyState >= 1) {
       const transKey = `${knownEpisodeId}|${video.currentSrc || video.src || ''}|${finiteNum(video.duration, 0)}`;
       prefGuard.reapplyOnLoadedMetadata(video, transKey);
+      applyPendingAudioHandoff(video);
     }
     if (IS_TOP && rtcTabFillActive) applyRtcTabFill(true, document, video);
     emitVideoState('attached');
@@ -1097,6 +1118,179 @@
     if (!Number.isFinite(inc) || inc <= 0) return true;
     const prev = Number.isFinite(Number(lastSeq)) ? Math.trunc(Number(lastSeq)) : 0;
     return Math.trunc(inc) > prev;
+  }
+
+  function createCommandSeqTracker(options = {}) {
+    const nowFn = typeof options.now === 'function' ? options.now : () => Date.now();
+    const resetWindowMs = Number.isFinite(options.resetWindowMs) ? options.resetWindowMs : SEQ_RESET_WINDOW_MS;
+    const byController = new Map();
+    return {
+      accept(incomingSeq, controllerId) {
+        const inc = Number(incomingSeq);
+        if (!Number.isFinite(inc) || inc <= 0) return true;
+        const seqInt = Math.trunc(inc);
+        const key = (typeof controllerId === 'string' && controllerId.trim()) ? controllerId.trim().slice(0, 64) : '_default';
+        const now = nowFn();
+        const prev = byController.get(key);
+        if (!prev) {
+          byController.set(key, { lastSeq: seqInt, lastAt: now });
+          if (byController.size > 32) {
+            const firstKey = byController.keys().next().value;
+            if (firstKey !== undefined) byController.delete(firstKey);
+          }
+          return true;
+        }
+        if (seqInt > prev.lastSeq) {
+          prev.lastSeq = seqInt;
+          prev.lastAt = now;
+          return true;
+        }
+        if (seqInt === prev.lastSeq && (now - prev.lastAt) < resetWindowMs) {
+          return false;
+        }
+        if (seqInt < prev.lastSeq && (seqInt === 1 || (now - prev.lastAt) >= resetWindowMs)) {
+          prev.lastSeq = seqInt;
+          prev.lastAt = now;
+          return true;
+        }
+        if (seqInt === prev.lastSeq && (now - prev.lastAt) >= resetWindowMs) {
+          prev.lastAt = now;
+          return true;
+        }
+        return false;
+      },
+      reset() {
+        byController.clear();
+      },
+    };
+  }
+
+  const commandSeqTracker = createCommandSeqTracker();
+
+  function computeSkipIntroTarget(currentTime, duration, delta = SKIP_INTRO_FALLBACK_SEC) {
+    const cur = finiteNum(currentTime, 0);
+    const dur = Number(duration);
+    const maxSeek = Number.isFinite(dur) && dur > 1 ? dur - 1 : (Number.isFinite(dur) && dur > 0 ? dur : Infinity);
+    const step = Number.isFinite(Number(delta)) ? Number(delta) : SKIP_INTRO_FALLBACK_SEC;
+    return clamp(cur + step, 0, maxSeek);
+  }
+
+  function createAudioSwitchHandoff(options = {}) {
+    const storage = Object.prototype.hasOwnProperty.call(options, 'storage')
+      ? options.storage
+      : resolveDefaultSessionStorage();
+    const nowFn = typeof options.now === 'function' ? options.now : () => Date.now();
+    const ttlMs = Number.isFinite(options.ttlMs) ? options.ttlMs : AUDIO_HANDOFF_TTL_MS;
+    const storageKey = options.storageKey || AUDIO_HANDOFF_STORAGE_KEY;
+
+    return {
+      save(data) {
+        if (!storage || typeof storage.setItem !== 'function' || !data || typeof data !== 'object') return false;
+        const payload = {
+          currentTime: Math.max(0, finiteNum(data.currentTime, 0)),
+          volume: clamp(finiteNum(data.volume, 1), 0, 1),
+          muted: Boolean(data.muted),
+          playbackRate: clamp(finiteNum(data.playbackRate, 1), 0.25, 4),
+          playing: Boolean(data.playing),
+          targetGuid: String(data.targetGuid || '').trim().toUpperCase().slice(0, 32),
+          at: nowFn(),
+        };
+        try {
+          storage.setItem(storageKey, JSON.stringify(payload));
+          return true;
+        } catch (_) {
+          return false;
+        }
+      },
+      consume(currentEpId) {
+        if (!storage || typeof storage.getItem !== 'function') return null;
+        let raw = null;
+        try { raw = storage.getItem(storageKey); } catch (_) { return null; }
+        if (!raw) return null;
+        let parsed = null;
+        try { parsed = JSON.parse(raw); } catch (_) { parsed = null; }
+        if (!parsed || typeof parsed !== 'object') {
+          try { if (typeof storage.removeItem === 'function') storage.removeItem(storageKey); } catch (_) { /* ignore */ }
+          return null;
+        }
+        const age = nowFn() - Number(parsed.at || 0);
+        if (!Number.isFinite(age) || age < 0 || age > ttlMs) {
+          try { if (typeof storage.removeItem === 'function') storage.removeItem(storageKey); } catch (_) { /* ignore */ }
+          return null;
+        }
+        const cleanEp = String(currentEpId || '').trim().toUpperCase();
+        const target = String(parsed.targetGuid || '').trim().toUpperCase();
+        if (target && cleanEp && target !== cleanEp) {
+          return null;
+        }
+        try { if (typeof storage.removeItem === 'function') storage.removeItem(storageKey); } catch (_) { /* ignore */ }
+        return {
+          currentTime: Math.max(0, finiteNum(parsed.currentTime, 0)),
+          volume: clamp(finiteNum(parsed.volume, 1), 0, 1),
+          muted: Boolean(parsed.muted),
+          playbackRate: clamp(finiteNum(parsed.playbackRate, 1), 0.25, 4),
+          playing: Boolean(parsed.playing),
+          targetGuid: target,
+        };
+      },
+    };
+  }
+
+  const audioSwitchHandoff = createAudioSwitchHandoff();
+
+  function saveAudioSwitchSnapshot(targetGuid) {
+    if (!video) return false;
+    return audioSwitchHandoff.save({
+      currentTime: finiteNum(video.currentTime, 0),
+      volume: clamp(finiteNum(video.volume, 1), 0, 1),
+      muted: Boolean(video.muted),
+      playbackRate: clamp(finiteNum(video.playbackRate, 1), 0.25, 4),
+      playing: !video.paused && !video.ended,
+      targetGuid: String(targetGuid || ''),
+    });
+  }
+
+  function applyPendingAudioHandoff(targetVideo) {
+    if (!targetVideo) return;
+    const epNow = knownEpisodeId || (IS_TOP ? extractEpisodeIdFromUrl(location.href) : '');
+    if (!pendingAudioHandoff) {
+      pendingAudioHandoff = audioSwitchHandoff.consume(epNow);
+    }
+    if (!pendingAudioHandoff) return;
+    const h = pendingAudioHandoff;
+    pendingAudioHandoff = null;
+    prefGuard.recordRemoteVolume(h.volume, h.muted);
+    prefGuard.recordRemoteRate(h.playbackRate);
+    try {
+      targetVideo.volume = h.volume;
+      targetVideo.muted = h.muted;
+      targetVideo.playbackRate = h.playbackRate;
+    } catch (_) { /* ignore */ }
+    const dur = Number.isFinite(targetVideo.duration) && targetVideo.duration > 0 ? targetVideo.duration : Infinity;
+    const seekTo = clamp(h.currentTime, 0, Number.isFinite(dur) && dur > 1 ? dur - 1 : dur);
+    if (seekTo > 0.5) {
+      if (hasBitmovinContainer() && typeof window !== 'undefined' && typeof window.postMessage === 'function') {
+        dispatchMainPlayerCommand('seek', seekTo).then((res) => {
+          if (!enabled || !video) return;
+          if (!res || !res.handled) {
+            try { video.currentTime = seekTo; } catch (_) { /* ignore */ }
+          }
+          if (h.playing) {
+            dispatchMainPlayerCommand('play', null).then((pr) => {
+              if (!enabled || !video) return;
+              if (!pr || !pr.handled) tryPlay(video);
+              emitVideoState('command');
+            });
+          } else {
+            emitVideoState('command');
+          }
+        });
+        return;
+      }
+      try { targetVideo.currentTime = seekTo; } catch (_) { /* ignore */ }
+    }
+    if (h.playing) tryPlay(targetVideo);
+    emitVideoState('command');
   }
 
   function hasBitmovinContainer() {
@@ -1205,7 +1399,8 @@
   function executeCommand(msg) {
     if (!video) return;
     const seqNum = Number(msg.seq);
-    if (!shouldAcceptCommandSeq(seqNum, lastCommandSeq)) return;
+    const controllerId = typeof msg.controllerId === 'string' ? msg.controllerId : '';
+    if (!commandSeqTracker.accept(seqNum, controllerId)) return;
     if (Number.isFinite(seqNum) && seqNum > 0) {
       lastCommandSeq = Math.trunc(seqNum);
     }
@@ -1232,8 +1427,23 @@
       const btn = findSkipButton();
       if (btn) {
         try { btn.click(); } catch (_) { /* ignore */ }
+        emitVideoState('command');
+        return;
       }
-      emitVideoState('command');
+      const target = computeSkipIntroTarget(targetVideo.currentTime, targetVideo.duration, SKIP_INTRO_FALLBACK_SEC);
+      const maxSeek = Number.isFinite(maxDuration) && maxDuration > 1 ? maxDuration - 1 : maxDuration;
+      if (hasBitmovinContainer() && typeof window !== 'undefined' && typeof window.postMessage === 'function') {
+        dispatchMainPlayerCommand('seek', target).then((res) => {
+          if (!enabled || !video) return;
+          if (res && res.handled) {
+            emitVideoState('command');
+            return;
+          }
+          executeHtml5Fallback(video, 'seek', target, maxSeek);
+        });
+        return;
+      }
+      executeHtml5Fallback(targetVideo, 'seek', target, maxSeek);
       return;
     }
     if (action === 'next_episode') {
@@ -1354,6 +1564,8 @@
             detail: { action: String(msg.action || ''), value: msg.value },
           }));
         } catch (_) { /* ignore */ }
+      } else if (msg.type === 'remote:prepare_audio_switch') {
+        saveAudioSwitchSnapshot(msg.targetGuid);
       } else if (msg.type === 'remote:request_state') {
         if (IS_TOP) emitMeta(true);
         if (video) emitVideoState('sync');
@@ -1444,6 +1656,9 @@
     findPlayerFillTarget,
     applyRtcTabFill,
     shouldAcceptCommandSeq,
+    createCommandSeqTracker,
+    computeSkipIntroTarget,
+    createAudioSwitchHandoff,
   };
   globalThis.AiyoriRemoteBridgeHelpers = exported;
   if (typeof module !== 'undefined' && module.exports) {
@@ -1451,6 +1666,50 @@
   }
 
   if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
+
+  try {
+    if (chrome.runtime && chrome.runtime.onMessage && typeof chrome.runtime.onMessage.addListener === 'function') {
+      chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+        if (!msg || typeof msg.type !== 'string') return false;
+        if (!msg.type.startsWith('remote:')) return false;
+        if (!enabled) return false;
+        if (!port) connectPort();
+        if (msg.type === 'remote:sw_wakeup') {
+          if (IS_TOP) emitMeta(true);
+          if (video) emitVideoState('sync');
+          requestContentSync();
+          sendResponse({ ok: true, hasVideo: Boolean(video) });
+          return false;
+        }
+        if (msg.type === 'remote:command') {
+          if (video) {
+            executeCommand(msg);
+            sendResponse({ ok: true, handled: true });
+          } else {
+            sendResponse({ ok: false, handled: false });
+          }
+          return false;
+        }
+        if (msg.type === 'remote:ext_action') {
+          try {
+            window.dispatchEvent(new CustomEvent('aiyori:remote:ext_action', {
+              detail: { action: String(msg.action || ''), value: msg.value },
+            }));
+          } catch (_) { /* ignore */ }
+          sendResponse({ ok: true });
+          return false;
+        }
+        if (msg.type === 'remote:prepare_audio_switch') {
+          const saved = saveAudioSwitchSnapshot(msg.targetGuid);
+          sendResponse({ ok: true, saved });
+          return false;
+        }
+        return false;
+      });
+    }
+  } catch (_) {
+    // Stay inactive silently
+  }
 
   try {
     chrome.storage.local.get('remoteEnabled', (r) => {

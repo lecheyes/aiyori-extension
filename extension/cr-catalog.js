@@ -21,7 +21,10 @@
     'season_episodes',
     'browse',
     'categories',
+    'episode_versions',
   ]);
+  const MAX_VERSIONS = 16;
+  const EP_VERSIONS_CACHE_TTL_MS = 5 * 60_000;
   // Catálogo navegável (validado ao vivo: /content/v2/discover/browse e /content/v2/discover/categories).
   const BROWSE_SORTS = Object.freeze({ popular: 'popularity', new: 'newly_added', simulcast: 'popularity' });
   const MAX_BROWSE_START = 2000;
@@ -90,6 +93,41 @@
     return safeStr(fallbackLocale, 16);
   }
 
+  function normalizeVersions(rawVersions, fallbackId, fallbackLocale, slugTitle = '') {
+    const out = [];
+    const seenGuids = new Set();
+    if (Array.isArray(rawVersions)) {
+      for (const v of rawVersions) {
+        if (out.length >= MAX_VERSIONS) break;
+        if (!v || typeof v !== 'object') continue;
+        const guid = safeStr(v.guid, 32);
+        if (!CR_ID_RE.test(guid) || seenGuids.has(guid)) continue;
+        seenGuids.add(guid);
+        const audioLocale = safeStr(v.audio_locale, 16);
+        const url = slugTitle === null ? '' : buildWatchUrl(guid, slugTitle);
+        out.push({
+          audioLocale,
+          guid,
+          original: Boolean(v.original),
+          url,
+        });
+      }
+    }
+    if (!out.length) {
+      const fbId = safeStr(fallbackId, 32);
+      const fbLocale = safeStr(fallbackLocale, 16);
+      if (CR_ID_RE.test(fbId) && fbLocale) {
+        out.push({
+          audioLocale: fbLocale,
+          guid: fbId,
+          original: true,
+          url: slugTitle === null ? '' : buildWatchUrl(fbId, slugTitle),
+        });
+      }
+    }
+    return out;
+  }
+
   function normalizeThumbUrl(images) {
     if (!images || typeof images !== 'object') return '';
     const groups = [images.thumbnail, images.poster_wide, images.poster_tall];
@@ -143,6 +181,7 @@
         url,
         audioLocale,
         isDub: Boolean(epMeta.is_dubbed),
+        versions: normalizeVersions(epMeta.versions, epId, audioLocale, panel.slug_title || epMeta.slug_title),
       });
     }
     return { items };
@@ -188,6 +227,9 @@
         kind: pType,
         audioLocale,
         isDub: Boolean(epMeta.is_dubbed),
+        versions: pType === 'episode'
+          ? normalizeVersions(epMeta.versions, epId, audioLocale, panel.slug_title || epMeta.slug_title)
+          : [],
       });
     }
     return { items };
@@ -309,6 +351,7 @@
         episodeCount: safeInt(s.number_of_episodes, 0),
         audioLocale: pickOriginalAudioLocale(s.versions, s.audio_locale),
         isDub: Boolean(s.is_dubbed),
+        versions: normalizeVersions(s.versions, id, pickOriginalAudioLocale(s.versions, s.audio_locale), null),
       });
     }
     return { seriesId: resolvedSeriesId, items };
@@ -338,6 +381,7 @@
         url,
         audioLocale: pickOriginalAudioLocale(ep.versions, ep.audio_locale),
         isDub: Boolean(ep.is_dubbed),
+        versions: normalizeVersions(ep.versions, chosenId, pickOriginalAudioLocale(ep.versions, ep.audio_locale), ep.slug_title),
       });
     }
     return { seasonId, items };
@@ -557,6 +601,31 @@
           cacheSet(path, data, CATEGORIES_CACHE_TTL_MS);
           return { ok: true, data, error: '' };
         }
+        if (cleanOp === 'episode_versions') {
+          const episodeId = safeStr(p.episodeId, 32);
+          if (!CR_ID_RE.test(episodeId)) {
+            return { ok: false, data: {}, error: 'invalid_params' };
+          }
+          const cacheKey = `epver:${episodeId}:${locale}`;
+          const cached = cacheGet(cacheKey);
+          if (cached) return { ok: true, data: cached, error: '' };
+          const raw = await crGet(() => `/content/v2/cms/objects/${encodeURIComponent(episodeId)}?locale=${encodeURIComponent(locale)}`);
+          const item = raw && Array.isArray(raw.data) && raw.data[0] && typeof raw.data[0] === 'object' ? raw.data[0] : {};
+          const epMeta = (item.episode_metadata && typeof item.episode_metadata === 'object') ? item.episode_metadata : item;
+          const rawVersions = Array.isArray(epMeta.versions) ? epMeta.versions : (Array.isArray(item.versions) ? item.versions : []);
+          const audioLocale = pickOriginalAudioLocale(rawVersions, epMeta.audio_locale || item.audio_locale);
+          const subtitleLocales = Array.isArray(epMeta.subtitle_locales)
+            ? epMeta.subtitle_locales.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, 16)).slice(0, 24)
+            : [];
+          const data = {
+            episodeId,
+            audioLocale,
+            versions: normalizeVersions(rawVersions, episodeId, audioLocale, item.slug_title || epMeta.slug_title || ''),
+            subtitleLocales,
+          };
+          cacheSet(cacheKey, data, EP_VERSIONS_CACHE_TTL_MS);
+          return { ok: true, data, error: '' };
+        }
       } catch (err) {
         const code = err && typeof err.code === 'string' ? err.code : 'api_error';
         const safeCode = (code === 'not_authenticated' || code === 'timeout' || code === 'invalid_params' || code === 'invalid_op')
@@ -584,6 +653,7 @@
     normalizeSearch,
     normalizeSeasons,
     normalizeEpisodes,
+    normalizeVersions,
     normalizeBrowse,
     normalizeCategories,
     normalizeBrowseSort,

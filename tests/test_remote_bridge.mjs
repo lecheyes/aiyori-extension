@@ -20,6 +20,9 @@ const {
   createPlaybackPreferenceGuard,
   applyRtcTabFill,
   shouldAcceptCommandSeq,
+  createCommandSeqTracker,
+  computeSkipIntroTarget,
+  createAudioSwitchHandoff,
 } = require(path.join(ext, 'remote-bridge.js'));
 
 const contentSrc = fs.readFileSync(path.join(ext, 'content.js'), 'utf8');
@@ -1179,6 +1182,145 @@ await test('background.js conecta sem remoteTabs, mantém heartbeat e não faz p
     first.close(1000, 'replaced');
     await new Promise((r) => setTimeout(r, 1800));
     assert.equal(wsInstances.length, 1, 'não deve reconectar em ping-pong após replaced');
+  } finally {
+    globalThis.WebSocket = prevWs;
+    globalThis.AiyoriSRS = prevSrs;
+  }
+});
+
+await test('createCommandSeqTracker escopa por controllerId e aceita reset seq=1 após reconexão', () => {
+  let now = 1000;
+  const tracker = createCommandSeqTracker({ now: () => now, resetWindowMs: 5000 });
+  assert.equal(tracker.accept(1, 'ctl-a'), true);
+  assert.equal(tracker.accept(5, 'ctl-a'), true);
+  assert.equal(tracker.accept(5, 'ctl-a'), false, 'duplicata imediata rejeitada');
+  assert.equal(tracker.accept(4, 'ctl-a'), false, 'atrasado dentro da janela rejeitado');
+  assert.equal(tracker.accept(1, 'ctl-a'), true, 'reset seq=1 após reload aceito');
+  assert.equal(tracker.accept(1, 'ctl-b'), true, 'novo controllerId isolado aceito');
+  now += 6000;
+  assert.equal(tracker.accept(1, 'ctl-b'), true, 'após janela temporal aceita reenvio');
+});
+
+await test('computeSkipIntroTarget avança +90s com clamp seguro em duration - 1', () => {
+  assert.equal(computeSkipIntroTarget(10, 1400, 90), 100);
+  assert.equal(computeSkipIntroTarget(1350, 1400, 90), 1399);
+  assert.equal(computeSkipIntroTarget(0, 0, 90), 90);
+});
+
+await test('createAudioSwitchHandoff salva, consome uma vez e respeita TTL', () => {
+  const mem = new Map();
+  const storage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, v),
+    removeItem: (k) => mem.delete(k),
+  };
+  let now = 10000;
+  const handoff = createAudioSwitchHandoff({ storage, now: () => now, ttlMs: 30000 });
+  assert.equal(handoff.save({ currentTime: 245.5, volume: 0.6, muted: false, playbackRate: 1.25, playing: true, targetGuid: 'GE001PTBR' }), true);
+  assert.equal(handoff.consume('GE001OTHER'), null, 'não consome para episódio diferente');
+  const got = handoff.consume('GE001PTBR');
+  assert.ok(got);
+  assert.equal(got.currentTime, 245.5);
+  assert.equal(got.volume, 0.6);
+  assert.equal(got.playbackRate, 1.25);
+  assert.equal(got.playing, true);
+  assert.equal(handoff.consume('GE001PTBR'), null, 'consumido apenas uma vez');
+
+  handoff.save({ currentTime: 50, targetGuid: 'GE002ENUS' });
+  now += 31000;
+  assert.equal(handoff.consume('GE002ENUS'), null, 'expira após TTL');
+});
+
+await test('background.js redescobre aba /watch/ quando remoteTabs está vazio e ignora cues_sync full vazio no mesmo episódio', async () => {
+  const bgSrc = fs.readFileSync(path.join(ext, 'background.js'), 'utf8');
+  const wsInstances = [];
+  const sentTabMessages = [];
+  const portHandlers = { connect: null };
+
+  class FakeWebSocket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    static CLOSED = 3;
+    constructor(url) {
+      this.url = url;
+      this.readyState = FakeWebSocket.OPEN;
+      this.sent = [];
+      wsInstances.push(this);
+    }
+    send(d) { this.sent.push(JSON.parse(d)); }
+    close() { this.readyState = FakeWebSocket.CLOSED; if (this.onclose) this.onclose({ code: 1000, reason: '' }); }
+  }
+
+  const fakeChrome = {
+    runtime: {
+      id: 'test-ext',
+      getURL: (p) => `chrome-extension://test-ext/${p}`,
+      onInstalled: { addListener: () => {} },
+      onMessage: { addListener: () => {} },
+      onConnect: { addListener: (fn) => { portHandlers.connect = fn; } },
+      sendMessage: () => Promise.resolve(),
+    },
+    alarms: { create: () => {}, clear: () => {}, onAlarm: { addListener: () => {} } },
+    storage: {
+      local: {
+        get: (keys, cb) => {
+          const data = { remoteEnabled: true, remotePort: 18791, settings: { llmProvider: 'offline', targetLang: 'pt-BR' } };
+          if (typeof cb === 'function') { cb(data); return; }
+          return Promise.resolve(data);
+        },
+        set: () => Promise.resolve(),
+      },
+      onChanged: { addListener: () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+    },
+    tabs: {
+      onUpdated: { addListener: () => {} },
+      onActivated: { addListener: () => {} },
+      onRemoved: { addListener: () => {} },
+      query: async (q) => (q && String(q.url || '').includes('/watch/')
+        ? [{ id: 77, url: 'https://www.crunchyroll.com/watch/GE00999JAJP/test', active: true, audible: true }]
+        : []),
+      sendMessage: async (tabId, msg) => { sentTabMessages.push({ tabId, msg }); return { ok: true }; },
+      update: async () => ({}),
+      create: async () => ({ id: 88 }),
+    },
+    webRequest: {
+      onCompleted: { addListener: () => {} },
+    },
+  };
+
+  const prevWs = globalThis.WebSocket;
+  const prevSrs = globalThis.AiyoriSRS;
+  globalThis.WebSocket = FakeWebSocket;
+  globalThis.AiyoriSRS = {};
+  try {
+    new Function('chrome', bgSrc)(fakeChrome);
+    await new Promise((r) => setTimeout(r, 40));
+    const ws = wsInstances[0];
+    ws.onopen();
+    // 1. SW acordou com remoteTabs vazio -> comando pause deve redescobrir aba 77 e enviar via tabs.sendMessage
+    ws.onmessage({ data: JSON.stringify({ type: 'command', seq: 1, controllerId: 'c1', action: 'pause', value: null }) });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.ok(sentTabMessages.some((x) => x.tabId === 77 && x.msg.type === 'remote:sw_wakeup'), 'deve enviar sw_wakeup');
+    assert.ok(sentTabMessages.some((x) => x.tabId === 77 && x.msg.type === 'remote:command' && x.msg.action === 'pause' && x.msg.controllerId === 'c1'), 'deve entregar pause com controllerId');
+
+    // 2. cues_sync full vazio no mesmo episódio SEM forceClear não pode apagar cues já carregadas
+    let onPortMsg = null;
+    portHandlers.connect({
+      name: 'aiyori-remote',
+      sender: { tab: { id: 77, url: 'https://www.crunchyroll.com/watch/GE00999JAJP/test' }, frameId: 0 },
+      postMessage: () => {},
+      onMessage: { addListener: (fn) => { onPortMsg = fn; } },
+      onDisconnect: { addListener: () => {} },
+    });
+    onPortMsg({ type: 'remote:cues', mode: 'full', episodeId: 'GE00999JAJP', cues: [{ id: 1, start: 1, end: 3, orig: 'a', tr: 'b' }] });
+    const countBefore = ws.sent.filter((m) => m.type === 'cues_sync').length;
+    onPortMsg({ type: 'remote:cues', mode: 'full', episodeId: 'GE00999JAJP', cues: [] });
+    const countAfter = ws.sent.filter((m) => m.type === 'cues_sync').length;
+    assert.equal(countAfter, countBefore, 'cues_sync full vazio transitório no mesmo episódio deve ser ignorado');
+    onPortMsg({ type: 'remote:cues', mode: 'full', episodeId: 'GE00999JAJP', cues: [], forceClear: true });
+    const countForced = ws.sent.filter((m) => m.type === 'cues_sync').length;
+    assert.equal(countForced, countBefore + 1, 'forceClear=true deve limpar explicitamente');
   } finally {
     globalThis.WebSocket = prevWs;
     globalThis.AiyoriSRS = prevSrs;

@@ -376,5 +376,74 @@ await test('handleRequest browse/categories monta URL validada, limita paginaç�
   assert.deepEqual(await cat.handleRequest('browse', { sort: 'popular', category: 'a&b=c' }), { ok: false, data: {}, error: 'invalid_params' });
 });
 
+await test('normalizeVersions e episode_versions retornam versões sanitizadas sem vazar tokens', async () => {
+  const { normalizeVersions, normalizeEpisodes } = require('../extension/cr-catalog.js');
+  const vers = normalizeVersions([
+    { audio_locale: 'ja-JP', guid: 'GE111JAJP', original: true },
+    { audio_locale: 'pt-BR', guid: 'GE111PTBR', original: false },
+    { audio_locale: 'ja-JP', guid: 'GE111JAJP', original: true },
+    { audio_locale: 'en-US', guid: 'bad id!', original: false },
+  ], 'GE111JAJP', 'ja-JP', 'my-ep');
+  assert.equal(vers.length, 2);
+  assert.equal(vers[0].guid, 'GE111JAJP');
+  assert.equal(vers[1].guid, 'GE111PTBR');
+  assert.equal(vers[1].url, 'https://www.crunchyroll.com/watch/GE111PTBR/my-ep');
+
+  const eps = normalizeEpisodes({
+    data: [{
+      id: 'GE111PTBR',
+      series_id: 'GS999',
+      title: 'Ep 1',
+      slug_title: 'my-ep',
+      audio_locale: 'pt-BR',
+      versions: [
+        { audio_locale: 'ja-JP', guid: 'GE111JAJP', original: true },
+        { audio_locale: 'pt-BR', guid: 'GE111PTBR', original: false },
+      ],
+    }],
+  }, 'S1');
+  assert.equal(eps.items[0].versions.length, 2);
+  assert.equal(eps.items[0].id, 'GE111JAJP');
+
+  let objCalls = 0;
+  const cat = createCrCatalog({
+    fetch: async (url) => {
+      if (url.includes('/auth/v1/token')) {
+        return { ok: true, status: 200, json: async () => ({ access_token: 'tok-secret', account_id: 'acc-secret', expires_in: 300 }) };
+      }
+      if (url.includes('/content/v2/cms/objects/GE111JAJP')) {
+        objCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: [{
+              slug_title: 'my-ep',
+              episode_metadata: {
+                audio_locale: 'ja-JP',
+                versions: [
+                  { audio_locale: 'ja-JP', guid: 'GE111JAJP', original: true },
+                  { audio_locale: 'en-US', guid: 'GE111ENUS', original: false },
+                ],
+                subtitle_locales: ['pt-BR', 'en-US'],
+              },
+            }],
+          }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    },
+  });
+  const res1 = await cat.handleRequest('episode_versions', { episodeId: 'GE111JAJP', locale: 'pt-BR' });
+  const res2 = await cat.handleRequest('episode_versions', { episodeId: 'GE111JAJP', locale: 'pt-BR' });
+  assert.equal(res1.ok, true);
+  assert.equal(res1.data.versions.length, 2);
+  assert.deepEqual(res1.data.subtitleLocales, ['pt-BR', 'en-US']);
+  assert.equal(objCalls, 1, 'cache curto deve evitar segunda chamada');
+  assert.equal(JSON.stringify(res1).includes('tok-secret'), false);
+  assert.deepEqual(await cat.handleRequest('episode_versions', { episodeId: 'bad!' }), { ok: false, data: {}, error: 'invalid_params' });
+  assert.equal(res2.ok, true);
+});
+
 console.log(`\nTotal: ${ok} ok, ${bad} falha(s)`);
 process.exit(bad ? 1 : 0);

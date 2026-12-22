@@ -1157,6 +1157,7 @@
   const REMOTE_PRIORITY_WINDOW = 18;
   let lastRemoteSubStateSig = '';
   let lastRemoteRawTrackSig = '';
+  let lastRemoteEpisodeId = '';
   let selectedTrackId = '';
   let remoteCacheHit = false;
   let remoteTabError = null;
@@ -1368,17 +1369,20 @@
     }));
   }
 
-  function emitRemoteCues(mode, cues) {
+  function emitRemoteCues(mode, cues, forceClear = false) {
     if (!remoteActive()) return;
+    const epId = remoteEpisodeId();
+    if (epId && (!forceClear || cues.length > 0)) lastRemoteEpisodeId = epId;
     try {
       window.dispatchEvent(new CustomEvent('aiyori:remote:cues', {
-        detail: { mode, episodeId: remoteEpisodeId(), cues },
+        detail: { mode, episodeId: epId, cues, forceClear: Boolean(forceClear) },
       }));
     } catch (_) { /* ignora */ }
   }
 
   function emitRemoteRawTrack(track, force = false) {
-    if (!remoteActive() || activeCues || !track || !track.cues || !track.cues.length) return;
+    if (!remoteActive() || (activeCues && activeCues.length) || !track || !track.cues || !track.cues.length) return;
+    if (remoteTranslating && !force) return;
     const sig = `${remoteEpisodeId()}|${track.url}|${track.cues.length}`;
     if (!force && sig === lastRemoteRawTrackSig) return;
     lastRemoteRawTrackSig = sig;
@@ -1459,9 +1463,24 @@
         if (platform() === 'crunchyroll') crForget(crEpisodeId());
         try { await store.remove(keys); } catch (_) { /* ignora */ }
         deactivate();
+        emitRemoteCues('full', [], true);
         remoteCacheHit = false;
         remoteTabError = null;
         emitRemoteExtInfo(true);
+        return;
+      }
+      if (d.action === 'set_target_lang') {
+        const rawLang = d.value && typeof d.value === 'object' ? String(d.value.targetLang || '').trim() : '';
+        const cleanLang = normLang(rawLang);
+        if (!cleanLang) return;
+        settings.targetLang = cleanLang;
+        remoteCacheHit = false;
+        remoteTabError = null;
+        emitRemoteSubtitleState(true);
+        emitRemoteExtInfo(true);
+        if (pickTrack() || video) {
+          pretranslate(true).catch(() => {});
+        }
         return;
       }
       if (d.action === 'select_track') {
@@ -3218,7 +3237,11 @@
     remoteTabError = null;
     lastRemoteExtInfoSig = '';
     if (remoteActive()) {
-      emitRemoteCues('full', []);
+      const curEpId = remoteEpisodeId();
+      if (curEpId && lastRemoteEpisodeId && curEpId !== lastRemoteEpisodeId) {
+        emitRemoteCues('full', [], true);
+        lastRemoteEpisodeId = curEpId;
+      }
       emitRemoteSubtitleState(true);
       emitRemoteExtInfo(true);
     }
