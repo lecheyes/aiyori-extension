@@ -271,6 +271,8 @@
   let sessionAbort = new AbortController();
   let routeAt = 0; // quando a rota mudou pela última vez (pushState/popstate/href)
   let video = null;
+  let cachedVideo = null;
+  let probedVideo = null;
   let root = null, subEl = null, subTopEl = null, btnEl = null, logoEl = null, panelEl = null, statusEl = null, tglStudy = null, tglInvert = null, tglSpoiler = null, tglNative = null,
     toastEl = null, popEl = null, bannerEl = null;
   let panelOpen = false, overlayUp = false;
@@ -1047,8 +1049,13 @@
   }
 
   // Limpeza automática do cache de traduções: no máximo 200 vídeos e 60 dias (campo `created`)
-  const CACHE_MAX_VIDEOS = 200, CACHE_MAX_DAYS = 60;
+  const CACHE_MAX_VIDEOS = 200, CACHE_MAX_DAYS = 60, CACHE_PRUNE_EVERY_MS = 86400000;
   async function pruneCache() {
+    // ler o storage inteiro é caro: no máximo uma vez por dia, somando todas as abas
+    const { pruneAt } = await store.get('pruneAt');
+    const age = Date.now() - (pruneAt || 0);
+    if (age >= 0 && age < CACHE_PRUNE_EVERY_MS) return;
+    await store.set({ pruneAt: Date.now() });
     const all = await store.get(null);
     const entries = Object.entries(all).filter(([k, v]) => k.startsWith('tr:') && v && typeof v === 'object');
     if (!entries.length) return;
@@ -2313,16 +2320,44 @@
     return out;
   }
 
-  function findVideo() {
-    if (!routeAllowsPlayer()) return null;
+  function pickVideo(list) {
     let best = null, area = 0;
-    for (const v of queryAllVideos()) {
+    for (const v of list) {
       if (!usableVideo(v) || !visibleVideo(v) || !primePlayerOk(v)) continue;
       const r = v.getBoundingClientRect();
       const a = r.width * r.height;
       if (a > area) { best = v; area = a; }
     }
     return best;
+  }
+
+  // queryAllVideos percorre o DOM inteiro (Shadow Roots): só quando o DOM comum e a referência guardada falham
+  function findVideo() {
+    if (!routeAllowsPlayer()) return null;
+    let best = pickVideo(document.getElementsByTagName('video'));
+    if (!best && cachedVideo) best = pickVideo([cachedVideo]);
+    if (!best) best = pickVideo(queryAllVideos());
+    cachedVideo = best;
+    return best;
+  }
+
+  // Sem vídeo na página, a varredura completa roda no máximo 1x por cooldown (SPAs mutam em rajadas)
+  const DEEP_PROBE_COOLDOWN_MS = 1000;
+  let lastEmptyProbe = 0, deepProbeTimer = null; // só varredura sem resultado abre cooldown
+
+  function hasVideo() {
+    if (probedVideo && probedVideo.isConnected) return true;
+    probedVideo = document.getElementsByTagName('video')[0] || null; // coleção viva: barata, sempre
+    if (probedVideo) return true;
+    const wait = lastEmptyProbe + DEEP_PROBE_COOLDOWN_MS - Date.now();
+    if (wait > 0) {
+      // arremate ao fim do cooldown: cobre o que entrou em Shadow Root nesse intervalo
+      if (!deepProbeTimer) deepProbeTimer = setTimeout(() => { deepProbeTimer = null; scheduleProbe(0); }, wait);
+      return false;
+    }
+    probedVideo = queryAllVideos()[0] || null;
+    lastEmptyProbe = probedVideo ? 0 : Date.now();
+    return !!probedVideo;
   }
 
   // Sem colisão: com a legenda nativa oculta o Aiyori fica na base (6%); com ela visível, sobe 10 pontos (16%)
@@ -3378,7 +3413,7 @@
   function probeVideo() {
     probeTimer = null;
     let has = false;
-    try { has = queryAllVideos().length > 0; } catch (_) { /* ignora */ }
+    try { has = hasVideo(); } catch (_) { /* ignora */ }
     if (has && !engineOn) startEngine();
     else if (!has && engineOn) stopEngine();
     else if (engineOn && contextDead) stopEngine();

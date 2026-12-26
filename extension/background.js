@@ -1072,7 +1072,7 @@ chrome.webRequest.onCompleted.addListener(
       const ok = await storeAndBroadcast(details.tabId, { url: details.url, body, source: 'webRequest' });
       if (ok) console.log('[Aiyori] legenda capturada via rede:', pathname);
     } catch (e) {
-      console.warn('[Aiyori] falha ao baixar legenda capturada:', details.url, e.message);
+      console.warn('[Aiyori] falha ao baixar legenda capturada:', pathname, e.message);
     }
   },
   { urls: ['<all_urls>'] },
@@ -1528,9 +1528,33 @@ const REMOTE_ALLOWED_ACTIONS = new Set([
   'switch_audio_version',
   'set_target_lang',
 ]);
-const REMOTE_ALLOWED_TARGET_LANGS = new Set([
-  'pt-BR', 'en', 'es', 'ja', 'fr', 'de', 'it', 'ko', 'zh-CN', 'ru',
-]);
+const REMOTE_ALLOWED_TARGET_LANGS = new Set(LANG_CODES);
+const REMOTE_PROTOCOL = 2;
+const REMOTE_FEATURES = ['cues_sync', 'subtitle_state', 'rtc', 'cr_catalog', 'srs_sync'];
+// Negociado pelo hello_ack; Hub antigo não responde e fica no protocolo 1.
+let hubProtocol = 1;
+let hubFeatures = [];
+
+function resetHubNegotiation() {
+  hubProtocol = 1;
+  hubFeatures = [];
+}
+
+function buildRemoteHello() {
+  const manifest = chrome.runtime && typeof chrome.runtime.getManifest === 'function' ? chrome.runtime.getManifest() : null;
+  return {
+    type: 'hello',
+    protocol: REMOTE_PROTOCOL,
+    client: 'aiyori-extension',
+    version: String((manifest && manifest.version) || ''),
+    capabilities: {
+      actions: [...REMOTE_ALLOWED_ACTIONS],
+      providers: Object.keys(PROVIDERS),
+      target_langs: [...REMOTE_ALLOWED_TARGET_LANGS],
+      features: [...REMOTE_FEATURES],
+    },
+  };
+}
 const REMOTE_PONG_STALE_MS = 15000;
 const REMOTE_KEEPALIVE_ALARM = 'aiyori-remote-keepalive';
 const REMOTE_SECRET_RE = /(AIza[0-9A-Za-z_-]{10,}|gsk_[0-9A-Za-z_-]{10,}|sk-[0-9A-Za-z_-]{10,}|Bearer\s+[0-9A-Za-z._-]{8,})/gi;
@@ -1643,6 +1667,7 @@ function buildSanitizedExtStatePure(settings, tabExt, keepalive, swLastError) {
 }
 
 async function sendExtState() {
+  persistRemoteSession();
   if (!remoteWs || remoteWs.readyState !== WebSocket.OPEN) return false;
   try {
     const s = await getSettings();
@@ -1696,11 +1721,7 @@ if (chrome.alarms && chrome.alarms.onAlarm) {
         return;
       }
       if (remoteAwaitingPong && (Date.now() - remoteLastPongAt) > REMOTE_PONG_STALE_MS) {
-        const stale = remoteWs;
-        remoteWs = null;
-        remoteWsConnected = false;
-        stopRemoteHeartbeat();
-        try { stale.close(); } catch (_) { /* ignore */ }
+        dropStaleRemoteWs();
         connectRemoteWs();
         return;
       }
@@ -1710,13 +1731,27 @@ if (chrome.alarms && chrome.alarms.onAlarm) {
   });
 }
 
+// Mesma regra do popup: o modelo/URL personalizados de cada provedor sobrevivem à troca pelo celular.
+function switchProvider(current, prov) {
+  const from = current.llmProvider;
+  if (from === prov) return { ...current };
+  const saved = { ...(current.llmByProvider || {}) };
+  if (from) {
+    const old = PROVIDERS[from] || {};
+    const keep = (v, d) => (v && v !== d ? v : '');
+    saved[from] = { baseUrl: keep(current.llmBaseUrl, old.baseUrl), model: keep(current.llmModel, old.model) };
+  }
+  const to = saved[prov] || {};
+  return { ...current, llmProvider: prov, llmByProvider: saved, llmBaseUrl: to.baseUrl || '', llmModel: to.model || '' };
+}
+
 async function handleSetProviderCommand(rawProvider) {
   const prov = typeof rawProvider === 'string' ? rawProvider.trim() : '';
   if (!Object.prototype.hasOwnProperty.call(PROVIDERS, prov)) return false;
   const current = await getSettings();
   const keys = (current && current.llmKeys && typeof current.llmKeys === 'object') ? current.llmKeys : {};
   const configured = prov === 'offline' || Boolean(String(keys[prov] || '').trim());
-  const next = { ...current, llmProvider: prov, llmBaseUrl: '', llmModel: '' };
+  const next = switchProvider(current, prov);
   await chrome.storage.local.set({ settings: next });
   if (activeRemoteTabId != null) {
     const st = remoteTabs.get(activeRemoteTabId);
@@ -2021,7 +2056,23 @@ async function sendToOffscreen(msg) {
   }
 }
 
-async function startRtcStream({ streamId, tabId, quality, pcAudioMuted }) {
+// start e stop em fila: um stop que chega no meio dos awaits do start não acharia nada para parar.
+let rtcQueue = Promise.resolve();
+function queueRtc(task) {
+  const run = rtcQueue.then(task);
+  rtcQueue = run.catch(() => {});
+  return run;
+}
+
+function startRtcStream(opts) {
+  return queueRtc(() => startRtcStreamNow(opts));
+}
+
+function stopRtcStream(reason = 'stopped') {
+  return queueRtc(() => stopRtcStreamNow(reason));
+}
+
+async function startRtcStreamNow({ streamId, tabId, quality, pcAudioMuted }) {
   await remoteConfigReady;
   if (!remoteConfig.enabled) return { ok: false, error: 'remote_disabled' };
   if (!remoteWsConnected) return { ok: false, error: 'hub_disconnected' };
@@ -2033,6 +2084,7 @@ async function startRtcStream({ streamId, tabId, quality, pcAudioMuted }) {
     await chrome.storage.local.set({ remoteQuality: rtcQuality, remotePcAudioMuted: rtcPcAudioMuted });
   } catch (_) { /* ignore */ }
 
+  await rtcOrphanCleanup;
   await ensureOffscreenDocument();
   rtcCapturedTabId = typeof tabId === 'number' ? tabId : activeRemoteTabId;
 
@@ -2042,6 +2094,8 @@ async function startRtcStream({ streamId, tabId, quality, pcAudioMuted }) {
     quality: rtcQuality,
     pcAudioMuted: rtcPcAudioMuted,
   });
+  // cancelada por um stop/start posterior: quem cancelou é o dono do estado
+  if (res && res.error === 'cancelled') return { ok: false, error: 'cancelled' };
   if (!res || !res.ok) {
     rtcCapturedTabId = null;
     updateRtcState({ streaming: false, pcAudioMuted: rtcPcAudioMuted, reason: (res && res.error) || 'capture_failed' }, true);
@@ -2055,7 +2109,7 @@ async function startRtcStream({ streamId, tabId, quality, pcAudioMuted }) {
   return { ok: true, rtc: { ...rtcState, quality: rtcQuality, tabId: rtcCapturedTabId } };
 }
 
-async function stopRtcStream(reason = 'stopped') {
+async function stopRtcStreamNow(reason = 'stopped') {
   const prevTabId = rtcCapturedTabId;
   const hadStream = rtcState.streaming || prevTabId != null;
   rtcCapturedTabId = null;
@@ -2135,7 +2189,166 @@ function loadRemoteConfig() {
     })
     .catch(() => {});
 }
-const remoteConfigReady = loadRemoteConfig().then(() => {
+// Service worker reiniciado perde o estado do RTC: um offscreen que sobrou está capturando sem dono.
+const rtcOrphanCleanup = hasOffscreenDocument()
+  .then((open) => (open ? closeOffscreenDocument() : null))
+  .catch(() => {});
+
+// ---------- Hibernação do Service Worker: estado mínimo em chrome.storage.session ----------
+const REMOTE_STATE_KEY = 'remote:state';
+const REMOTE_CUES_KEY = 'remote:cues';
+const REMOTE_PERSIST_MS = 750;
+const REMOTE_PERSIST_MAX_CUES = 2000;
+const REMOTE_PERSIST_MAX_CHARS = 512 * 1024;
+let remotePersistTimer = null;
+let remotePersistedCuesSig = '';
+let remoteSessionRestored = false;
+
+function remoteSessionStore() {
+  const area = chrome.storage && chrome.storage.session;
+  return area && typeof area.get === 'function' && typeof area.set === 'function' ? area : null;
+}
+
+// Nada de chave nem de URL assinada: segredos redigidos e query/fragmento removidos.
+function scrubPersistText(value, max) {
+  return String(value || '')
+    .replace(REMOTE_SECRET_RE, '[redacted]')
+    .replace(/(https?:\/\/[^\s?#]+)[?#]\S*/gi, '$1')
+    .slice(0, max);
+}
+
+// Acima do teto, guarda a janela que começa um pouco antes do ponto atual do vídeo.
+function pickPersistCues(st) {
+  const all = sortedRemoteCues(st);
+  const sizes = all.map((c) => JSON.stringify(c).length);
+  if (all.length <= REMOTE_PERSIST_MAX_CUES && sizes.reduce((a, b) => a + b, 0) <= REMOTE_PERSIST_MAX_CHARS) return all;
+  const from = Math.max(0, all.findIndex((c) => c.end >= st.playback.currentTime - 60));
+  const out = [];
+  let chars = 0;
+  for (let i = from; i < all.length && out.length < REMOTE_PERSIST_MAX_CUES; i++) {
+    chars += sizes[i];
+    if (chars > REMOTE_PERSIST_MAX_CHARS) break;
+    out.push(all[i]);
+  }
+  return out;
+}
+
+function snapshotRemoteTab(tabId, st) {
+  const err = sanitizeExtError(st.extInfo.lastError);
+  return {
+    id: tabId,
+    episodeId: st.episodeId,
+    meta: {
+      title: scrubPersistText(st.meta.title, 300),
+      episodeUrl: scrubPersistText(st.meta.episodeUrl, 2000),
+      hasNextEpisode: st.meta.hasNextEpisode,
+      nextEpisodeUrl: scrubPersistText(st.meta.nextEpisodeUrl, 2000),
+    },
+    playback: { ...st.playback, hasVideo: false },
+    subtitleState: st.subtitleState,
+    hasCues: st.hasCues,
+    cuesVersion: st.cuesVersion,
+    extInfo: {
+      tracks: st.extInfo.tracks.map((t) => ({ ...t, id: scrubPersistText(t.id, 128), label: scrubPersistText(t.label, 120) })),
+      cacheHit: st.extInfo.cacheHit,
+      lastError: err && { ...err, message: scrubPersistText(err.message, 240) },
+    },
+  };
+}
+
+async function writeRemoteSession() {
+  const store = remoteSessionStore();
+  if (!store) return;
+  if (!remoteConfig.enabled) {
+    remotePersistedCuesSig = '';
+    await store.remove([REMOTE_STATE_KEY, REMOTE_CUES_KEY]);
+    return;
+  }
+  const tabId = activeRemoteTabId;
+  const st = tabId != null ? remoteTabs.get(tabId) : null;
+  const swError = sanitizeExtError(remoteSwLastError);
+  const data = {
+    [REMOTE_STATE_KEY]: {
+      activeTabId: st ? tabId : null,
+      hubProtocol,
+      hubFeatures,
+      srsSync: remoteSrsSync,
+      swError: swError && { ...swError, message: scrubPersistText(swError.message, 240) },
+      tab: st ? snapshotRemoteTab(tabId, st) : null,
+    },
+  };
+  // As falas são a parte pesada: só regravadas quando mudam.
+  const sig = st && st.hasCues ? `${tabId}:${st.episodeId}:${st.cuesVersion}` : '';
+  if (sig && sig !== remotePersistedCuesSig) {
+    data[REMOTE_CUES_KEY] = { tabId, episodeId: st.episodeId, cues: pickPersistCues(st) };
+  }
+  await store.set(data);
+  if (!sig) await store.remove(REMOTE_CUES_KEY);
+  remotePersistedCuesSig = sig;
+}
+
+// Coalescido: no máximo uma gravação por janela, com o estado do momento em que ela roda.
+function persistRemoteSession() {
+  if (remotePersistTimer || !remoteSessionRestored || !remoteSessionStore()) return;
+  remotePersistTimer = setTimeout(() => {
+    remotePersistTimer = null;
+    writeRemoteSession().catch(() => {});
+  }, REMOTE_PERSIST_MS);
+}
+
+// Preenche só o que a instância nova ainda não recebeu: frames podem falar antes da leitura terminar.
+function applyRemoteTabSnapshot(saved, savedCues) {
+  const st = getOrCreateRemoteTab(saved.id, '');
+  if (st.episodeId && saved.episodeId && st.episodeId !== saved.episodeId) return;
+  if (!st.episodeId) st.episodeId = saved.episodeId || '';
+  if (!st.meta.title && !st.meta.episodeUrl) Object.assign(st.meta, saved.meta);
+  if (!st.playback.hasVideo) Object.assign(st.playback, saved.playback);
+  if (!st.subtitleState) st.subtitleState = saved.subtitleState || null;
+  if (!st.hasCues && saved.hasCues && savedCues && savedCues.tabId === saved.id && savedCues.episodeId === saved.episodeId) {
+    for (const raw of savedCues.cues) {
+      const c = sanitizeRemoteCue(raw);
+      if (c) st.cues.set(c.id, c);
+    }
+    st.hasCues = true;
+    st.cuesVersion = saved.cuesVersion;
+  }
+  if (!st.extInfo.tracks.length && !st.extInfo.lastError && saved.extInfo) st.extInfo = saved.extInfo;
+}
+
+async function restoreRemoteSession() {
+  try {
+    const store = remoteSessionStore();
+    if (!store || !remoteConfig.enabled) return;
+    const r = await store.get([REMOTE_STATE_KEY, REMOTE_CUES_KEY]);
+    const state = r && r[REMOTE_STATE_KEY];
+    if (!state) return;
+    if (hubProtocol === 1 && !hubFeatures.length) {
+      hubProtocol = state.hubProtocol || 1;
+      hubFeatures = Array.isArray(state.hubFeatures) ? state.hubFeatures : [];
+    }
+    if (state.srsSync && remoteSrsSync.status === 'idle' && !remoteSrsSync.lastSyncAt) {
+      remoteSrsSync = { ...state.srsSync, status: state.srsSync.status === 'syncing' ? 'idle' : state.srsSync.status };
+    }
+    if (!remoteSwLastError) remoteSwLastError = state.swError || null;
+    const saved = state.tab;
+    if (!saved || !Number.isInteger(saved.id)) return;
+    // a aba pode ter sido fechada com o worker dormindo
+    if (chrome.tabs && typeof chrome.tabs.get === 'function') await chrome.tabs.get(saved.id);
+    applyRemoteTabSnapshot(saved, r[REMOTE_CUES_KEY]);
+    const active = activeRemoteTabId != null ? remoteTabs.get(activeRemoteTabId) : null;
+    if (!active || !active.playback.hasVideo) activeRemoteTabId = saved.id;
+    if (chrome.tabs && typeof chrome.tabs.sendMessage === 'function') {
+      Promise.resolve(chrome.tabs.sendMessage(saved.id, { type: 'remote:sw_wakeup' })).catch(() => {});
+    }
+  } catch (_) {
+    // snapshot ilegível ou aba inexistente: segue só com o que está em memória
+  } finally {
+    remoteSessionRestored = true;
+    persistRemoteSession();
+  }
+}
+
+const remoteConfigReady = loadRemoteConfig().then(restoreRemoteSession).then(() => {
   syncRemoteKeepalive();
   if (remoteConfig.enabled) connectRemoteWs();
 });
@@ -2386,13 +2599,26 @@ function syncRemoteHeartbeat() {
       return;
     }
     if (remoteAwaitingPong) {
-      const stale = remoteWs;
-      try { stale.close(); } catch (_) { /* ignore */ }
+      dropStaleRemoteWs();
       return;
     }
     remoteAwaitingPong = true;
     sendRemoteJson({ type: 'ping' });
   }, REMOTE_HEARTBEAT_MS);
+}
+
+// Socket sem pong: o onclose dele é ignorado (remoteWs muda), então a limpeza é feita aqui.
+function dropStaleRemoteWs() {
+  const stale = remoteWs;
+  remoteWs = null;
+  remoteWsConnected = false;
+  stopRemoteHeartbeat();
+  if (rtcState.streaming || rtcCapturedTabId != null) {
+    stopRtcStream('hub_disconnected').catch(() => {});
+  }
+  try { if (stale) stale.close(); } catch (_) { /* ignore */ }
+  notifyRemoteState();
+  scheduleRemoteReconnect();
 }
 
 function clearRemoteReconnectTimer() {
@@ -2435,6 +2661,15 @@ function handleRemoteWsMessage(raw) {
     return;
   }
   if (!msg || typeof msg.type !== 'string') return;
+  if (msg.type === 'hello_ack') {
+    const proto = Number(msg.protocol);
+    hubProtocol = Number.isInteger(proto) && proto >= 1 ? Math.min(proto, REMOTE_PROTOCOL) : 1;
+    hubFeatures = Array.isArray(msg.features)
+      ? msg.features.filter((f) => typeof f === 'string').slice(0, 32)
+      : [];
+    persistRemoteSession();
+    return;
+  }
   if (msg.type === 'pong') {
     remoteAwaitingPong = false;
     remoteLastPongAt = Date.now();
@@ -2602,6 +2837,8 @@ function connectRemoteWs() {
     remoteBackoffMs = REMOTE_BACKOFF_MIN;
     remoteAwaitingPong = false;
     remoteLastPongAt = Date.now();
+    resetHubNegotiation();
+    sendRemoteJson(buildRemoteHello());
     notifyRemoteState();
     syncRemoteHeartbeat();
     if (activeRemoteTabId != null) syncFullTabToHub(activeRemoteTabId);
@@ -2624,6 +2861,7 @@ function connectRemoteWs() {
     const reason = ev ? String(ev.reason || '') : '';
     remoteWs = null;
     remoteWsConnected = false;
+    resetHubNegotiation();
     stopRemoteHeartbeat();
     if (rtcState.streaming || rtcCapturedTabId != null) {
       stopRtcStream('hub_disconnected').catch(() => {});
@@ -2650,6 +2888,7 @@ function cleanupRemoteTab(tabId) {
     if (activeRemoteTabId != null) syncFullTabToHub(activeRemoteTabId);
   }
   syncRemoteHeartbeat();
+  persistRemoteSession();
 }
 
 if (chrome.runtime && chrome.runtime.onConnect) chrome.runtime.onConnect.addListener((port) => {
@@ -2672,7 +2911,8 @@ if (chrome.runtime && chrome.runtime.onConnect) chrome.runtime.onConnect.addList
   }
 
   remoteConfigReady.then(() => {
-    if (remoteConfig.enabled) connectRemoteWs();
+    // com reconexão já agendada, um frame novo não fura o backoff
+    if (remoteConfig.enabled && !remoteReconnectTimer) connectRemoteWs();
     syncRemoteHeartbeat();
   });
 
@@ -2680,6 +2920,7 @@ if (chrome.runtime && chrome.runtime.onConnect) chrome.runtime.onConnect.addList
     if (!msg || typeof msg.type !== 'string') return;
     const st = remoteTabs.get(tabId);
     if (!st) return;
+    persistRemoteSession();
 
     if (msg.type === 'remote:meta') {
       if (frameId !== 0) return;
@@ -2881,6 +3122,7 @@ if (chrome.runtime && chrome.runtime.onConnect) chrome.runtime.onConnect.addList
       }
     }
     syncRemoteHeartbeat();
+    persistRemoteSession();
   });
 });
 
@@ -2897,6 +3139,7 @@ if (chrome.tabs && chrome.tabs.onActivated) chrome.tabs.onActivated.addListener(
   }
   if (activeRemoteTabId === activeInfo.tabId) return;
   activeRemoteTabId = activeInfo.tabId;
+  persistRemoteSession();
   syncFullTabToHub(activeRemoteTabId);
   postToRemoteTab(activeRemoteTabId, { type: 'remote:request_state' }, false);
 });
@@ -2935,6 +3178,7 @@ if (chrome.storage && chrome.storage.onChanged) chrome.storage.onChanged.addList
       stopRtcStream('remote_disabled').catch(() => {});
     }
     disconnectRemoteWs(true);
+    persistRemoteSession();
     return;
   }
   remoteReplacedByPeer = false;

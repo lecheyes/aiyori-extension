@@ -182,6 +182,25 @@
     return out;
   }
 
+  // O Hub recusa acima de 512 KB ou 2000 itens por requisição. Lista vazia → 1 lote vazio (só baixa).
+  function splitBatches(items, maxItems = 500, maxBytes = 450 * 1024) {
+    const enc = new TextEncoder();
+    const batches = [[]];
+    let bytes = 12; // {"items":[]}
+    for (const item of Array.isArray(items) ? items : []) {
+      const size = enc.encode(JSON.stringify(item)).length + 1;
+      let cur = batches[batches.length - 1];
+      if (cur.length && (cur.length >= maxItems || bytes + size > maxBytes)) {
+        cur = [];
+        batches.push(cur);
+        bytes = 12;
+      }
+      cur.push(item);
+      bytes += size;
+    }
+    return batches;
+  }
+
   function mergeLocalWithServer(localCards, localTombstones, serverItems, now = Date.now()) {
     const tombs = pruneTombstones(localTombstones, now);
     const byKey = new Map();
@@ -251,26 +270,30 @@
       const tsNow = now();
       const outgoing = buildOutgoingItems(loaded.cards, rawTombs, tsNow);
 
-      const ctl = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = ctl ? setTimeout(() => { try { ctl.abort(); } catch (_) { /* ignore */ } }, SYNC_TIMEOUT_MS) : null;
-      let resp;
-      try {
-        resp = await f(`${hubUrl}/api/srs/sync`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ items: outgoing }),
-          ...(ctl ? { signal: ctl.signal } : {}),
-        });
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
+      // Cada resposta traz o baralho completo do Hub: a última vale por todas.
+      let data = null;
+      for (const items of splitBatches(outgoing)) {
+        const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = ctl ? setTimeout(() => { try { ctl.abort(); } catch (_) { /* ignore */ } }, SYNC_TIMEOUT_MS) : null;
+        let resp;
+        try {
+          resp = await f(`${hubUrl}/api/srs/sync`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items }),
+            ...(ctl ? { signal: ctl.signal } : {}),
+          });
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
 
-      if (!resp || !resp.ok) {
-        return { ok: false, error: `http_${resp ? resp.status : 0}` };
-      }
-      const data = await resp.json();
-      if (!data || !data.ok || !Array.isArray(data.items)) {
-        return { ok: false, error: 'invalid_response' };
+        if (!resp || !resp.ok) {
+          return { ok: false, error: `http_${resp ? resp.status : 0}` };
+        }
+        data = await resp.json();
+        if (!data || !data.ok || !Array.isArray(data.items)) {
+          return { ok: false, error: 'invalid_response' };
+        }
       }
 
       if (typeof onBeforeWrite === 'function') onBeforeWrite(true);
@@ -311,6 +334,7 @@
     pruneTombstones,
     diffDeletedCards,
     buildOutgoingItems,
+    splitBatches,
     mergeLocalWithServer,
     syncWithHub,
   };

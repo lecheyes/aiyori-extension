@@ -178,5 +178,36 @@ await test('content.js e styles.css possuem Spoiler no PC (só ao pausar) e bot�
   assert.match(stylesSrc, /\.ta-sub\.ta-dual\.ta-spoiler-on\.ta-paused \.ta-tr/);
 });
 
+await test('splitBatches respeita os limites de itens e bytes do Hub', () => {
+  assert.deepEqual(srsSync.splitBatches([]), [[]]);
+  const items = Array.from({ length: 1200 }, (_, i) => ({ word: 'w' + i, sentence: 'é'.repeat(600) }));
+  const batches = srsSync.splitBatches(items);
+  for (const b of batches) {
+    assert.ok(b.length <= 500);
+    assert.ok(Buffer.byteLength(JSON.stringify({ items: b }), 'utf8') <= 450 * 1024);
+  }
+  assert.deepEqual(batches.flat(), items);
+  assert.equal(srsSync.splitBatches(Array.from({ length: 1001 }, () => ({}))).length, 3);
+});
+
+await test('syncWithHub envia em lotes e não altera o baralho se um lote falhar', async () => {
+  const cards = Array.from({ length: 700 }, (_, i) => ({ id: 'c' + i, front: 'w' + i, back: 'x', studyLang: 'ja', updatedAt: 1000, createdAt: 900, source: { termo: 'w' + i } }));
+  let calls = 0;
+  let mutations = 0;
+  const res = await srsSync.syncWithHub({
+    hubUrl: 'http://127.0.0.1:1',
+    storage: { get: async () => ({}), set: async () => {} },
+    store: { load: async () => ({ cards }), mutate: async () => { mutations++; } },
+    fetchFn: async () => {
+      calls++;
+      return calls === 1 ? { ok: true, json: async () => ({ ok: true, items: [] }) } : { ok: false, status: 413 };
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(res.ok, false);
+  assert.equal(res.error, 'http_413');
+  assert.equal(mutations, 0);
+});
+
 console.log(`\nTotal: ${ok} ok, ${bad} falha(s)`);
 process.exit(bad ? 1 : 0);

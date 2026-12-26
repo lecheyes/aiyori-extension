@@ -264,6 +264,31 @@ async function saveSettings() {
   await chrome.storage.local.set({ settings });
 }
 
+// Digitação e sliders: uma gravação após a pausa; `flush` grava a pendência na hora (blur, soltar, fechar).
+function debouncedSaver(save, ms) {
+  let timer = 0;
+  const flush = () => { if (!timer) return Promise.resolve(); clearTimeout(timer); timer = 0; return save(); };
+  const schedule = () => { clearTimeout(timer); timer = setTimeout(flush, ms); };
+  return { schedule, flush };
+}
+const lazySave = debouncedSaver(saveSettings, 300);
+addEventListener('pagehide', () => lazySave.flush());
+
+// Trocar de provedor guarda o modelo/URL personalizados do que sai e devolve os do que volta.
+function switchProvider(current, prov) {
+  const from = current.llmProvider;
+  if (from === prov) return { ...current };
+  const saved = { ...(current.llmByProvider || {}) };
+  if (from) {
+    const old = PRESETS[from] || {};
+    const keep = (v, d) => (v && v !== d ? v : '');
+    saved[from] = { baseUrl: keep(current.llmBaseUrl, old.baseUrl), model: keep(current.llmModel, old.model) };
+  }
+  const to = saved[prov] || {};
+  const preset = PRESETS[prov] || PRESETS.offline;
+  return { ...current, llmProvider: prov, llmByProvider: saved, llmBaseUrl: to.baseUrl || preset.baseUrl, llmModel: to.model || preset.model };
+}
+
 // Chrome Translator ausente (Brave/Firefox): "Somente Chrome" fica desabilitado, com aviso, e nunca é o padrão
 const HAS_CHROME_TRANSLATOR = (() => {
   try { return !!self.Translator && typeof self.Translator.create === 'function' && typeof self.Translator.availability === 'function'; } catch (_) { return false; }
@@ -331,10 +356,7 @@ async function loadSettings() {
 
 function bindLLM() {
   $('llmProvider').addEventListener('change', async () => {
-    settings.llmProvider = $('llmProvider').value;
-    const preset = PRESETS[settings.llmProvider] || PRESETS.offline;
-    settings.llmBaseUrl = preset.baseUrl;
-    settings.llmModel = preset.model;
+    Object.assign(settings, switchProvider(settings, $('llmProvider').value));
     renderLLM();
     await saveSettings();
   });
@@ -346,12 +368,13 @@ function bindLLM() {
     $('rowModelCustom').style.display = 'none';
     await saveSettings();
   });
-  $('llmApiKey').addEventListener('input', async () => {
+  $('llmApiKey').addEventListener('input', () => {
     settings.llmKeys = { ...(settings.llmKeys || {}), [settings.llmProvider]: $('llmApiKey').value.trim() };
-    await saveSettings();
+    lazySave.schedule();
   });
+  $('llmApiKey').addEventListener('change', () => lazySave.flush());
   // Enter no campo da chave testa a IA; o olho mostra/oculta a chave
-  $('llmApiKey').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('btnLLMTest').click(); } });
+  $('llmApiKey').addEventListener('keydown', async (e) => { if (e.key === 'Enter') { e.preventDefault(); await lazySave.flush(); $('btnLLMTest').click(); } });
   const eye = $('btnKeyEye');
   const syncEye = () => {
     const shown = $('llmApiKey').type === 'text';
@@ -455,6 +478,7 @@ function bindSettings() {
     if (!el) continue;
     const ev = el.tagName === 'TEXTAREA' || el.type === 'range' ? 'input' : 'change';
     if (el.type === 'color') el.addEventListener('input', updateValLabels); // prévia/hex ao vivo
+    if (ev === 'input') el.addEventListener('change', () => lazySave.flush());
     el.addEventListener(ev, async () => {
       settings[k] = fieldValue(el);
       if (k === 'hide_native_subtitles') settings.hide_native_ts = Date.now();
@@ -462,7 +486,8 @@ function bindSettings() {
       if (k === 'study_lang') settings.study_ts = Date.now();
       updateValLabels();
       if (k === 'pipeline' || k === 'llmBaseUrl' || k === 'llmModel') renderLLM();
-      await saveSettings(); // a aba ativa aplica na hora via storage.onChanged (sem F5)
+      if (ev === 'input') lazySave.schedule();
+      else await saveSettings(); // a aba ativa aplica na hora via storage.onChanged (sem F5)
       if (k === 'hide_native_subtitles' || k === 'student_invert_subtitles' || k === 'study_lang') chrome.runtime.sendMessage({ type: 'ta:syncPrefs' }).catch(() => {});
       if (k === 'uiLang') { await loadLocale(settings.uiLang); updateCardsCount(); }
       if (k === 'ttsEngine' || k === 'study_lang' || k === 'sourceLang' || k === 'ttsVoice') { $('ttsStatus').textContent = ''; renderTts(); }

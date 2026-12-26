@@ -334,5 +334,47 @@ await test('paridade exata dos 10 locales incluindo novas chaves RTC', () => {
   }
 });
 
+// ---------- stop/start durante a captura ----------
+function makeDeferredManager() {
+  const pending = [];
+  const routers = [];
+  const manager = createRtcSessionManager({
+    getUserMedia: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+    createPeerConnection: makeFakePC,
+    createAudioRouter: () => { routers.push(1); return { setMuted() {}, close() {} }; },
+    send: () => {},
+  });
+  return { manager, pending, routers };
+}
+
+await test('stop durante start libera as tracks da captura cancelada', async () => {
+  const h = makeDeferredManager();
+  const started = h.manager.start({ streamId: 'sid-1', quality: '720p' });
+  h.manager.stop('hub');
+  const s = makeFakeStream();
+  h.pending[0].resolve(s);
+  const res = await started;
+  assert.equal(res.ok, false);
+  assert.equal(res.error, 'cancelled');
+  assert.equal(s.videoTrack.stopped, true);
+  assert.equal(s.audioTrack.stopped, true);
+  assert.equal(h.manager.getState('').streaming, false);
+  assert.equal(h.routers.length, 0);
+});
+
+await test('só a captura mais nova sobrevive a stop + start', async () => {
+  const h = makeDeferredManager();
+  const first = h.manager.start({ streamId: 'sid-1', quality: '720p' });
+  h.manager.stop('hub');
+  const second = h.manager.start({ streamId: 'sid-2', quality: '720p' });
+  const s2 = makeFakeStream();
+  h.pending[1].resolve(s2);
+  assert.equal((await second).ok, true);
+  h.pending[0].reject(new Error('AbortError'));
+  assert.equal((await first).error, 'cancelled');
+  assert.equal(s2.videoTrack.stopped, false);
+  assert.equal(h.manager.getState('').streaming, true);
+});
+
 console.log(`\nTotal: ${ok} ok, ${bad} falha(s)`);
 process.exit(bad ? 1 : 0);

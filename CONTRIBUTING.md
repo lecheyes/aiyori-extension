@@ -25,7 +25,7 @@ Please follow our [Code of Conduct](CODE_OF_CONDUCT.md) in all interactions.
   - `popup.html`, `popup.css`, `popup.js` — 4-tab popup and options UI.
   - `locales/*.json` — 10 UI locale dictionaries with exact key parity.
   - `_locales/*/messages.json` — Chrome Web Store / MV3 manifest metadata messages.
-- `tests/` — 7 standalone Node.js test suites verifying sync, catalog, remote control, streaming, AI fallback, SRS, and Study Mode.
+- `tests/` — 10 standalone Node.js test suites verifying sync, catalog, remote control, streaming, AI fallback, SRS, Study Mode, subtitle capture, and session persistence.
 
 ## Architectural Invariants
 
@@ -47,7 +47,7 @@ Before submitting a PR, verify from the repository root:
 # Syntax check every JS file in extension/
 Get-ChildItem extension -Filter *.js | ForEach-Object { node --check $_.FullName }
 
-# Run all 7 Node test suites
+# Run all 10 Node test suites
 node tests/test_srs_sync.mjs
 node tests/test_cr_catalog.mjs
 node tests/test_remote_bridge.mjs
@@ -55,6 +55,9 @@ node tests/test_remote_stream.mjs
 node tests/test_ai_fallback.mjs
 node tests/test_srs.mjs
 node tests/test_study.mjs
+node tests/test_capture.mjs
+node tests/test_quickwins.mjs
+node tests/test_remote_session.mjs
 ```
 
 All commands must exit with code `0`.

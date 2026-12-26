@@ -850,6 +850,78 @@ await test('background.js roteia cr_request/cr_response e valida open_episode (r
   }
 });
 
+// ---------- Protocolo v2: hello / hello_ack ----------
+await test('background.js envia hello v2 ao abrir e negocia o hello_ack (fallback protocolo 1)', async () => {
+  const wsInstances = [];
+  class FakeWebSocket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    constructor() { this.readyState = FakeWebSocket.OPEN; this.sent = []; wsInstances.push(this); }
+    send(raw) { this.sent.push(JSON.parse(raw)); }
+    close() { this.readyState = 3; }
+  }
+  const noop = { addListener() {} };
+  let alarmHandler = null;
+  const fakeChrome = {
+    runtime: {
+      onMessage: noop, onInstalled: noop, onConnect: noop,
+      getURL: (p) => p, getManifest: () => ({ version: '9.8.7' }), sendMessage: async () => ({}),
+    },
+    alarms: { create() {}, clear() {}, onAlarm: { addListener(fn) { alarmHandler = fn; } } },
+    storage: {
+      local: {
+        get: async () => ({ remoteEnabled: true, remotePort: 18770, settings: { llmKeys: { groq: 'gsk_SECRETGROQKEY1234567890' } } }),
+        set: async () => {},
+      },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: noop,
+    },
+    webRequest: { onCompleted: noop },
+    tabs: { onUpdated: noop, onRemoved: noop, onActivated: noop, sendMessage: async () => {}, query: async () => [], create: async () => ({ id: 1 }) },
+  };
+  const prevWs = globalThis.WebSocket;
+  const prevSrs = globalThis.AiyoriSRS;
+  const prevCat = globalThis.AiyoriCrCatalog;
+  globalThis.WebSocket = FakeWebSocket;
+  globalThis.AiyoriSRS = {};
+  globalThis.AiyoriCrCatalog = {};
+  try {
+    const probe = new Function('chrome', `${bgSrc}\nreturn () => ({ hubProtocol, hubFeatures });`)(fakeChrome);
+    await new Promise((r) => setTimeout(r, 25));
+    alarmHandler({ name: 'aiyori-remote-keepalive' });
+    await new Promise((r) => setTimeout(r, 25));
+    const ws = wsInstances[wsInstances.length - 1];
+    ws.sent.length = 0; // antes do open real nada teria sido enviado
+    ws.onopen();
+    await new Promise((r) => setTimeout(r, 25));
+
+    const hello = ws.sent[0];
+    assert.equal(hello.type, 'hello');
+    assert.equal(hello.protocol, 2);
+    assert.equal(hello.client, 'aiyori-extension');
+    assert.equal(hello.version, '9.8.7');
+    assert.ok(hello.capabilities.actions.includes('set_target_lang'));
+    assert.deepEqual(hello.capabilities.providers, ['gemini', 'groq', 'openrouter', 'xai', 'offline']);
+    assert.equal(hello.capabilities.target_langs.length, 10);
+    assert.deepEqual(hello.capabilities.features, ['cues_sync', 'subtitle_state', 'rtc', 'cr_catalog', 'srs_sync']);
+    assert.equal(/gsk_|llmKeys|apiKey/.test(JSON.stringify(hello)), false);
+
+    // Hub antigo (sem hello_ack) = protocolo 1
+    assert.deepEqual(probe(), { hubProtocol: 1, hubFeatures: [] });
+
+    ws.onmessage({ data: JSON.stringify({ type: 'hello_ack', protocol: 2, hub_version: '3.1.0', features: ['srs_incremental', 7] }) });
+    assert.deepEqual(probe(), { hubProtocol: 2, hubFeatures: ['srs_incremental'] });
+
+    // Reconexão volta ao padrão até novo ack
+    ws.onclose({ code: 1000, reason: 'replaced' }); // sem timer de reconexão sobrando
+    assert.deepEqual(probe(), { hubProtocol: 1, hubFeatures: [] });
+  } finally {
+    globalThis.WebSocket = prevWs;
+    globalThis.AiyoriSRS = prevSrs;
+    globalThis.AiyoriCrCatalog = prevCat;
+  }
+});
+
 // ---------- 11. Etapa 2: chrome.alarms keepalive, ext_state sanitizado e 4 novos comandos ----------
 await test('background.js keepalive chrome.alarms, ext_state sanitizado e comandos retranslate/clear_sub_cache/set_provider/select_track', async () => {
   let connectHandler = null;
@@ -1324,6 +1396,129 @@ await test('background.js redescobre aba /watch/ quando remoteTabs está vazio e
   } finally {
     globalThis.WebSocket = prevWs;
     globalThis.AiyoriSRS = prevSrs;
+  }
+});
+
+async function bootRemoteBackground({ offscreenOpen = false } = {}) {
+  const env = { ws: [], sent: [], closed: 0, open: offscreenOpen };
+  class FakeWebSocket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    constructor() { this.readyState = 1; this.sent = []; env.ws.push(this); }
+    send(raw) { this.sent.push(JSON.parse(raw)); }
+    close() { this.readyState = 3; }
+  }
+  const noop = { addListener() {} };
+  const chrome = {
+    runtime: {
+      onMessage: { addListener(fn) { env.onMessage = fn; } },
+      onInstalled: noop,
+      onConnect: { addListener(fn) { env.connect = fn; } },
+      getURL: (p) => p,
+      getContexts: async () => (env.open ? [{}] : []),
+      sendMessage: async (m) => { env.sent.push(m); return (m.type === 'rtc:start' && env.startReply) || { ok: true, state: { streaming: m.type === 'rtc:start' } }; },
+    },
+    offscreen: {
+      createDocument: async () => { await new Promise((r) => setTimeout(r, env.createDelay || 0)); env.open = true; },
+      closeDocument: async () => { env.open = false; env.closed++; },
+    },
+    alarms: { create() {}, clear() {}, onAlarm: { addListener(fn) { env.alarm = fn; } } },
+    storage: {
+      local: { get: async () => ({ remoteEnabled: true, remotePort: 18770, settings: {} }), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: noop,
+    },
+    webRequest: { onCompleted: noop },
+    tabs: { onUpdated: noop, onRemoved: noop, onActivated: noop, sendMessage: async () => {}, query: async () => [] },
+  };
+  env.WebSocket = FakeWebSocket;
+  globalThis.WebSocket = FakeWebSocket;
+  new Function('chrome', bgSrc)(chrome);
+  await new Promise((r) => setTimeout(r, 30));
+  return env;
+}
+
+await test('background.js para o RTC quando o alarm descarta um socket sem pong', async () => {
+  const prevWs = globalThis.WebSocket;
+  const realNow = Date.now;
+  try {
+    const env = await bootRemoteBackground();
+    env.ws[0].onopen();
+    env.onMessage({ type: 'ta:rtcStart', streamId: 's', tabId: 7 }, {}, () => {});
+    await new Promise((r) => setTimeout(r, 30));
+    env.alarm({ name: 'aiyori-remote-keepalive' }); // envia ping
+    await new Promise((r) => setTimeout(r, 10));
+    Date.now = () => realNow() + 60000;
+    env.alarm({ name: 'aiyori-remote-keepalive' }); // pong atrasado
+    await new Promise((r) => setTimeout(r, 30));
+    assert.ok(env.sent.some((m) => m.type === 'rtc:stop'), 'deve enviar rtc:stop');
+    assert.equal(env.ws.length, 2, 'reconecta em seguida');
+  } finally {
+    Date.now = realNow;
+    globalThis.WebSocket = prevWs;
+  }
+});
+
+await test('background.js respeita o backoff quando um frame conecta com o Hub fora do ar', async () => {
+  const prevWs = globalThis.WebSocket;
+  try {
+    const env = await bootRemoteBackground();
+    env.ws[0].readyState = 3;
+    env.ws[0].onclose({ code: 1006, reason: '' });
+    env.connect({
+      name: 'aiyori-remote',
+      sender: { tab: { id: 1, url: 'https://www.crunchyroll.com/watch/GE1234/a' }, frameId: 0 },
+      onMessage: { addListener() {} },
+      onDisconnect: { addListener() {} },
+      postMessage() {},
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(env.ws.length, 1);
+  } finally {
+    globalThis.WebSocket = prevWs;
+  }
+});
+
+await test('background.js não fecha o offscreen quando a captura volta cancelada', async () => {
+  const prevWs = globalThis.WebSocket;
+  try {
+    const env = await bootRemoteBackground();
+    env.ws[0].onopen();
+    env.startReply = { ok: false, error: 'cancelled' };
+    let reply;
+    env.onMessage({ type: 'ta:rtcStart', streamId: 's', tabId: 7 }, {}, (r) => { reply = r; });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(reply.error, 'cancelled');
+    assert.equal(env.closed, 0);
+  } finally {
+    globalThis.WebSocket = prevWs;
+  }
+});
+
+await test('background.js aplica o stop que chega enquanto o start ainda está em andamento', async () => {
+  const prevWs = globalThis.WebSocket;
+  try {
+    const env = await bootRemoteBackground();
+    env.ws[0].onopen();
+    env.createDelay = 40;
+    env.onMessage({ type: 'ta:rtcStart', streamId: 's', tabId: 7 }, {}, () => {});
+    env.onMessage({ type: 'ta:rtcStop' }, {}, () => {});
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(env.open, false, 'offscreen deve terminar fechado');
+    const types = env.sent.map((x) => x.type).filter((t) => t === 'rtc:start' || t === 'rtc:stop');
+    assert.deepEqual(types, ['rtc:start', 'rtc:stop']);
+  } finally {
+    globalThis.WebSocket = prevWs;
+  }
+});
+
+await test('background.js fecha o offscreen órfão ao iniciar', async () => {
+  const prevWs = globalThis.WebSocket;
+  try {
+    const env = await bootRemoteBackground({ offscreenOpen: true });
+    assert.equal(env.closed, 1);
+  } finally {
+    globalThis.WebSocket = prevWs;
   }
 });
 

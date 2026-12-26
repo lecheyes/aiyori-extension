@@ -5,6 +5,8 @@
 //   3. PerformanceObserver('resource', buffered) — ligado só quando há <video>/player relevante (arquivos baixados antes deste script).
 // (O que o Web Worker do JASSUB baixa é capturado no background.js via chrome.webRequest.)
 (() => {
+  // Só a própria página recebe. window.origin é "null" em iframe com sandbox (location.origin não): aí só "*" entrega.
+  const PAGE_ORIGIN = window.origin && window.origin !== 'null' ? window.origin : '*';
   if (window.__taInterceptorInstalled) return;
   window.__taInterceptorInstalled = true;
 
@@ -27,7 +29,7 @@
       if (typeof orig !== 'function') continue;
       history[name] = function (...args) {
         const r = orig.apply(this, args);
-        try { window.postMessage({ type: 'TA_ROUTE', via: name }, '*'); } catch (_) { /* ignora */ }
+        try { window.postMessage({ type: 'TA_ROUTE', via: name }, PAGE_ORIGIN); } catch (_) { /* ignora */ }
         return r;
       };
     }
@@ -71,13 +73,13 @@
     const m = String(url || '').match(CR_MPD_RE);
     if (!m) return;
     crLast = { id: crPageId() || m[1].toUpperCase(), variant: m[2].toLowerCase(), rewritten: crRewritten };
-    window.postMessage({ type: 'TA_CR_STREAM', ...crLast }, '*');
+    window.postMessage({ type: 'TA_CR_STREAM', ...crLast }, PAGE_ORIGIN);
   }
 
   if (isCrunchyroll) {
     window.addEventListener('message', (e) => {
       if (e.source === window && e.data && e.data.type === 'TA_CR_STREAM_REQUEST' && crLast) {
-        window.postMessage({ type: 'TA_CR_STREAM', ...crLast }, '*');
+        window.postMessage({ type: 'TA_CR_STREAM', ...crLast }, PAGE_ORIGIN);
       }
     });
   }
@@ -111,7 +113,7 @@
       if (i >= 0) captured.splice(i, 1);
       captured.push(msg);
       if (captured.length > 10) captured.shift();
-      window.postMessage(msg, '*');
+      window.postMessage(msg, PAGE_ORIGIN);
     } catch (_) { /* ignora */ }
   }
 
@@ -426,13 +428,13 @@
       const list = (((resp.captions || {}).playerCaptionsTracklistRenderer || {}).captionTracks) || [];
       tracks = list.map((t) => ({ lang: t.languageCode, kind: t.kind || '', name: (t.name && (t.name.simpleText || '')) || '' }));
     } catch (_) { /* ignora */ }
-    window.postMessage({ type: 'TA_YT_TRACKS', tracks }, '*');
+    window.postMessage({ type: 'TA_YT_TRACKS', tracks }, PAGE_ORIGIN);
   });
 
   window.addEventListener('message', (e) => {
     if (e.source !== window || !e.data || e.data.type !== 'TA_REPLAY_REQUEST') return;
     scanPerformance();
-    for (const c of captured) window.postMessage(c, '*');
+    for (const c of captured) window.postMessage(c, PAGE_ORIGIN);
   });
   // Vídeo/episódio trocado (content.js → resetVideoSession): o replay nunca devolve legenda do vídeo anterior
   window.addEventListener('message', (e) => {
@@ -465,7 +467,7 @@
         handled: Boolean(handled),
         ok: Boolean(ok),
         errorName: String(errorName || ''),
-      }, '*');
+      }, PAGE_ORIGIN);
     } catch (_) { /* ignora */ }
   }
   window.addEventListener('message', (e) => {

@@ -4,6 +4,23 @@ All notable changes to the **Aiyori** browser extension are documented in this f
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-12-26
+
+### Added
+- **Remote Control protocol v2:** the extension introduces itself to Aiyori Hub (`hello` / `hello_ack`) and uses the capabilities the Hub announces.
+
+### Changed
+- **Lighter on the browser:** the `<video>` element is cached and scanned less often, the translation cache is pruned once a day and popup updates are debounced.
+- **Per-provider AI settings:** the AI key and model are remembered for each provider, so switching providers no longer discards the other settings.
+
+### Fixed
+- The remote session state is kept in `chrome.storage.session`, so it survives the browser putting the extension's background worker to sleep.
+- **Capture hardening (`offscreen`):** a capture cancelled while it was still starting no longer keeps the tab captured, a silent socket stops the stream, and an orphaned offscreen document is closed when the extension restarts.
+- Captured subtitle messages (`postMessage`) are posted only to the page's own origin, and signed URLs are no longer logged.
+
+### Upgrade Notes
+- Paired with **Aiyori Hub `v4.0.0`**.
+
 ## [2.2.0] - 2026-12-22
 
 ### Added

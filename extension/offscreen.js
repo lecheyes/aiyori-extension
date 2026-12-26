@@ -104,6 +104,7 @@
     let preset = RTC_PRESETS['720p'];
     let pcAudioMuted = false;
     let starting = false;
+    let generation = 0; // muda a cada stop(): captura que ainda estava pendente é descartada
     const peers = new Map(); // controllerId -> { pc, pendingIce: [], remoteReady: boolean, closing: boolean }
 
     function safeSend(payload) {
@@ -167,6 +168,7 @@
     }
 
     function stop(reason = 'stopped') {
+      generation += 1;
       const wasStreaming = streaming || Boolean(stream) || peers.size > 0 || Boolean(audioRouter);
       for (const cid of Array.from(peers.keys())) {
         closePeer(cid);
@@ -198,6 +200,8 @@
         stop('restarting');
       }
       starting = true;
+      const gen = generation;
+      const cancelled = () => gen !== generation;
       preset = resolveQualityPreset(quality);
       pcAudioMuted = Boolean(muted);
 
@@ -205,6 +209,10 @@
         const constraints = buildTabCaptureConstraints(streamId, preset);
         const mediaStream = await getUserMedia(constraints);
         if (!mediaStream) throw new Error('empty_stream');
+        if (cancelled()) {
+          for (const t of mediaStream.getTracks()) { try { t.stop(); } catch (_) { /* ignore */ } }
+          return { ok: false, error: 'cancelled' };
+        }
         stream = mediaStream;
         streaming = true;
         bindTrackEnded(mediaStream);
@@ -221,6 +229,7 @@
             } catch (_) { /* ignore if unsupported on tabCapture track */ }
           }
         }
+        if (cancelled()) return { ok: false, error: 'cancelled' }; // stop() já liberou o stream
         if (audioTracks.length > 0 && typeof createAudioRouter === 'function') {
           try {
             audioRouter = createAudioRouter(mediaStream, pcAudioMuted);
@@ -232,13 +241,14 @@
         const state = emitState('started');
         return { ok: true, state };
       } catch (err) {
+        if (cancelled()) return { ok: false, error: 'cancelled' };
         teardownStream();
         streaming = false;
         const msg = String((err && (err.name || err.message)) || 'capture_failed');
         emitState('capture_failed');
         return { ok: false, error: msg };
       } finally {
-        starting = false;
+        if (!cancelled()) starting = false;
       }
     }
 
