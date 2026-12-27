@@ -6,10 +6,10 @@
   <!-- crítico: dimensões e fundo ANTES de qualquer script ou folha externa — o Chromium/Brave mede o popup
        no primeiro layout; sem isto ele pinta uma caixa minúscula (~24×24) até o CSS/JS terminarem -->
   <style>
-    html, body { width:390px; min-height:520px; margin:0; background:#0E1116; }
+    html, body { width:390px; min-height:520px; margin:0; background:#0E111B; }
     html[data-theme=nord], html[data-theme=nord] body { background:#2E3440; }
     html.full, html.full body { width:auto; }
-    body { height:580px; background:var(--bg-base, #0E1116); } /* tamanho estável já no 1º layout (scroll fica no <main>) */
+    body { height:580px; background:var(--bg-base, #0E111B); } /* tamanho estável já no 1º layout (scroll fica no <main>) */
     html.full body { height:100vh; }
   </style>
   <!-- único script síncrono: só aplica data-theme a partir do cache (localStorage) antes do 1º quadro -->
@@ -19,29 +19,35 @@
     body { margin:0; width:390px; height:580px; display:flex; flex-direction:column; font-size:13px; line-height:1.45; }
     html.full body { width:auto; max-width:520px; height:100vh; margin:0 auto; }
     .eye { flex:0 0 40px !important; padding:6px 0; }
-    header { flex:0 0 auto; padding:12px 14px 4px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-    header img { width:32px; height:32px; }
+    header { flex:0 0 auto; padding:10px 12px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+    header img { width:30px; height:30px; filter:drop-shadow(0 4px 14px rgba(4,116,196,.35)); }
+    header h1 b { color:var(--accent); }
     header h1 { font-size:17px; margin:0; line-height:1.15; }
-    .brand { display:flex; flex-direction:column; }
+    .brand { display:flex; align-items:baseline; gap:6px; }
     header .spacer { flex:1; }
     .ver { color:var(--text-muted); font-size:10px; line-height:1.2; }
     .theme-row { justify-content:space-between; margin-bottom:0; }
     .row.theme-row label { flex:1 1 auto; }
     .row.theme-row .segmented { flex:0 0 auto; }
     .theme-row .segmented button { padding:3px 16px; font-size:12px; }
-    .support { min-height:30px; background:var(--bg-surface); border-color:var(--border-soft); color:var(--text-secondary); border-radius:var(--radius-pill); padding:4px 11px; font-size:12px; }
+    .support { min-height:30px; display:inline-flex; align-items:center; gap:6px; background:var(--bg-elevated); border-color:var(--border-soft); color:var(--text-secondary); border-radius:8px; padding:4px 11px; font-size:12px; }
     header .support { white-space:nowrap; padding:4px 9px; }
     .support:hover { color:var(--text-primary); border-color:var(--accent); background:var(--accent-soft); }
-    .count-badge { display:inline-block; min-width:18px; padding:0 5px; margin-left:2px; border-radius:var(--radius-pill); background:var(--accent); color:var(--accent-on); font-size:11px; font-weight:700; text-align:center; }
-    .tabs { flex:0 0 auto; margin:8px 12px 2px; }
-    .tabs [role=tab] { min-height:30px; padding:5px 4px; font-size:12px; }
+    .count-badge { display:inline-block; min-width:18px; padding:0 5px; margin-left:2px; border-radius:var(--radius-pill); background:var(--brand); color:var(--brand-on); font-size:11px; font-weight:700; text-align:center; }
+    /* abas sublinhadas, como no Hub */
+    header, .tabs { background:var(--bg-surface); }
+    .tabs { flex:0 0 auto; margin:0; padding:0 8px; border:0; border-bottom:1px solid var(--border-soft); border-radius:0; gap:0; }
+    .tabs [role=tab] { position:relative; min-width:0; min-height:40px; padding:5px 3px; border-radius:0; font-size:12px; font-weight:500; overflow-wrap:anywhere; }
+    .tabs [role=tab][aria-selected=true] { background:transparent; color:var(--text-primary); }
+    .tabs [role=tab][aria-selected=true]::after { content:""; position:absolute; left:8px; right:8px; bottom:-1px; height:2.5px; border-radius:2px;
+      background:linear-gradient(90deg,var(--brand),var(--accent)); box-shadow:0 0 10px var(--brand); }
     main { flex:1; overflow-y:auto; padding-bottom:6px; }
     .foot-bar { flex:0 0 auto; text-align:center; border-top:1px solid var(--border-soft); }
     .foot-bar button { min-height:24px; padding:2px 10px; border:0; background:transparent; color:var(--text-muted); font-size:11px; }
     .foot-bar button:hover { background:transparent; color:var(--accent); text-decoration:underline; }
     .about-name { display:flex; align-items:center; gap:10px; }
     .platforms { padding:2px 16px 0; font-size:11px; color:var(--text-muted); }
-    section { margin:10px 12px; padding:14px 15px; background:var(--bg-surface); border:1px solid var(--border-soft); border-radius:var(--radius-card); box-shadow:var(--shadow-card); }
+    section { margin:10px 12px; padding:12px; background:var(--bg-surface); border:1px solid var(--border-soft); border-radius:var(--radius-card); box-shadow:var(--shadow-card); }
     section.attention { border-color:var(--accent); background:linear-gradient(180deg, var(--accent-soft), transparent) var(--bg-surface); }
     .row { display:flex; gap:8px; align-items:center; margin-bottom:9px; min-height:36px; }
     .row label { flex:0 0 118px; color:var(--text-muted); }
@@ -51,7 +57,10 @@
     .row > input.switch { flex:0 0 36px !important; }
     .val { flex:0 0 58px !important; text-align:right; color:var(--text-muted); font-variant-numeric:tabular-nums; }
     textarea { width:100%; height:64px; resize:vertical; }
-    button.primary { width:100%; min-height:40px; font-size:14px; }
+    button.primary { width:100%; min-height:40px; font-size:14px; box-shadow:0 6px 20px rgba(4,116,196,.28); }
+    button.primary, #btnToggle, #btnDownload, #btnClear, #btnTestVoice, #btnObra, .eye { display:inline-flex; align-items:center; justify-content:center; gap:6px; }
+    .obra-toggle { justify-content:flex-start !important; }
+    #btnToggle, #btnDownload, #btnClear { flex:1 1 auto; padding-left:8px; padding-right:8px; font-size:12px; }
     button.ghost { background:transparent; color:var(--text-muted); font-size:12px; }
     button.ghost:hover { background:var(--bg-elevated); color:var(--text-primary); }
     button.link { width:100%; margin-top:8px; font-size:12px; background:transparent; border:0; color:var(--text-muted); text-decoration:underline; }
@@ -86,15 +95,32 @@
     .obra-box { background:var(--bg-base); border:1px solid var(--border-soft); border-radius:12px; padding:10px; margin-bottom:9px; }
     section[hidden] { display:none !important; }
     .obra-box[hidden], .obra-box [hidden] { display:none !important; }
-    button.obra-gen { background:var(--accent); border-color:var(--accent); color:var(--accent-on); font-weight:700; }
-    button.obra-gen:hover { background:var(--accent-hover); border-color:var(--accent-hover); }
+    button.obra-gen { background:var(--brand); border-color:var(--brand); color:var(--brand-on); font-weight:700; }
+    button.obra-gen:hover { background:var(--brand-hover); border-color:var(--brand-hover); }
     .remote-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
     .remote-head h2 { margin:0; }
     .remote-badge { display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:var(--radius-pill); font-size:11px; border:1px solid var(--border-soft); background:var(--bg-elevated); color:var(--text-muted); white-space:nowrap; }
     .remote-dot { width:6px; height:6px; border-radius:50%; background:var(--text-muted); flex:0 0 6px; }
     .remote-badge.connected { color:var(--success); border-color:var(--success); }
     .remote-badge.connected .remote-dot { background:var(--success); }
-    .remote-rtc { margin-top:10px; padding-top:10px; border-top:1px solid var(--border-soft); }
+    button.remote-badge { min-height:24px; font-weight:500; }
+    /* icones monocromaticos */
+    #btnTranslate::before,
+    #btnToggle::before,
+    #btnDownload::before,
+    #btnClear::before,
+    #btnCards::before,
+    #btnObra::before,
+    #btnTestVoice::before,
+    .eye::before { content:""; display:inline-block; flex:0 0 15px; width:15px; height:15px; vertical-align:-0.18em;
+      background:currentColor; -webkit-mask:var(--i) center/contain no-repeat; mask:var(--i) center/contain no-repeat; }
+    #btnTranslate { --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 5l11 7-11 7z'/%3E%3C/svg%3E"); }
+    #btnToggle, .eye { --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12z'/%3E%3Ccircle cx='12' cy='12' r='2.5'/%3E%3C/svg%3E"); }
+    #btnDownload { --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11m-5-4l5 5 5-5M5 20h14'/%3E%3C/svg%3E"); }
+    #btnClear { --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h16M9 7V4h6v3m-8 0l1 13h8l1-13'/%3E%3C/svg%3E"); }
+    #btnCards { --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='7' width='13' height='13' rx='2'/%3E%3Cpath d='M8 4h11a2 2 0 012 2v11'/%3E%3C/svg%3E"); }
+    #btnTestVoice { --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 9h3l5-4v14l-5-4H5zM16 9a4 4 0 010 6'/%3E%3C/svg%3E"); }
+    #btnObra { --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z'/%3E%3C/svg%3E"); }
     .remote-rtc .btns { margin-top:0; margin-bottom:8px; }
     .remote-rtc button.streaming { background:var(--danger, #bf616a); border-color:var(--danger, #bf616a); color:#fff; }
   </style>
@@ -117,18 +143,19 @@
   </div>
   <header>
     <img src="icons/icon48.png" alt="Aiyori" width="32" height="32">
-    <div class="brand"><h1>Aiyori</h1><span class="ver" id="ver">v1.0.0</span></div>
+    <div class="brand"><h1>Ai<b>yori</b></h1><span class="ver" id="ver">v1.0.0</span></div>
     <span class="spacer"></span>
-    <div class="segmented" id="themePill" role="group" data-i18n-aria="l_ui_theme" aria-label="Tema da interface">
-      <button type="button" data-theme-set="dark" aria-pressed="true">Dark</button><button type="button" data-theme-set="nord" aria-pressed="false">Nord</button>
-    </div>
-    <button id="btnCards" type="button" class="support">🗂️ <span data-i18n="fc_button">Cartões</span> <span id="cardsCount" class="count-badge" hidden></span></button>
+    <button type="button" id="hubPill" class="remote-badge disconnected" title="Aiyori Hub">
+      <i class="remote-dot" aria-hidden="true"></i>Hub
+    </button>
+    <button id="btnCards" type="button" class="support"><span data-i18n="fc_button">Cartões</span> <span id="cardsCount" class="count-badge" hidden></span></button>
   </header>
   <div class="tabs" role="tablist" id="tabs" data-i18n-aria="a11y_tabs" aria-label="Aiyori">
-    <button type="button" role="tab" id="tabbtn-player" aria-controls="tab-player" aria-selected="true" data-tab="player" data-i18n="tab_player">Player</button>
-    <button type="button" role="tab" id="tabbtn-glossary" aria-controls="tab-glossary" aria-selected="false" tabindex="-1" data-tab="glossary" data-i18n="tab_glossary">Glossário</button>
+    <button type="button" role="tab" id="tabbtn-player" aria-controls="tab-player" aria-selected="true" data-tab="player" data-i18n="tab_player">Geral</button>
     <button type="button" role="tab" id="tabbtn-look" aria-controls="tab-look" aria-selected="false" tabindex="-1" data-tab="look" data-i18n="tab_look">Aparência</button>
-    <button type="button" role="tab" id="tabbtn-ai" aria-controls="tab-ai" aria-selected="false" tabindex="-1" data-tab="ai" data-i18n="tab_ai">IA &amp; Config</button>
+    <button type="button" role="tab" id="tabbtn-glossary" aria-controls="tab-glossary" aria-selected="false" tabindex="-1" data-tab="glossary" data-i18n="tab_glossary">Glossário</button>
+    <button type="button" role="tab" id="tabbtn-ai" aria-controls="tab-ai" aria-selected="false" tabindex="-1" data-tab="ai" data-i18n="tab_ai">IA</button>
+    <button type="button" role="tab" id="tabbtn-hub" aria-controls="tab-hub" aria-selected="false" tabindex="-1" data-tab="hub" data-i18n="tab_hub">Hub</button>
   </div>
   <main>
   <div role="tabpanel" id="tab-player" aria-labelledby="tabbtn-player">
@@ -148,7 +175,11 @@
         <button id="btnDownload" data-i18n="p_download">Baixar .vtt</button>
         <button id="btnClear" data-i18n="p_clear">Limpar vídeo</button>
       </div>
-      <div class="row" style="margin-top:10px"><label for="studentMode" data-i18n="p_student">Modo Estudante</label><input type="checkbox" id="studentMode" class="switch"></div>
+    </section>
+
+    <section>
+      <h2 data-i18n="p_student">Modo Estudante</h2>
+      <div class="row"><label for="studentMode" data-i18n="p_student">Modo Estudante</label><input type="checkbox" id="studentMode" class="switch"></div>
       <div class="row"><label for="student_invert_subtitles" data-i18n="l_student_invert">Original como legenda principal</label><input type="checkbox" id="student_invert_subtitles" class="switch"></div>
       <div class="row"><label for="hide_native_subtitles" data-i18n="l_hide_native">Ocultar legenda nativa do player</label><input type="checkbox" id="hide_native_subtitles" class="switch"></div>
       <div class="keys" data-i18n-html="p_keys"><b>Alt+D</b> legenda dupla · <b>Alt+R</b> repetir · <b>Alt+S</b> salvar frase · clique na palavra = explicação</div>
@@ -156,6 +187,14 @@
 
     <section>
       <h2 data-i18n="sec_languages">Idiomas</h2>
+      <div class="row"><label for="llmProviderQuick" data-i18n="l_provider">Provedor</label>
+        <select id="llmProviderQuick">
+          <option value="gemini">Google Gemini</option>
+          <option value="groq">Groq</option>
+          <option value="openrouter">OpenRouter (:free)</option>
+          <option value="xai">xAI Grok</option>
+          <option value="offline" data-i18n="opt_offline_provider">100% Offline (sem chave)</option>
+        </select></div>
       <div class="row"><label for="uiLang" data-i18n="l_ui_lang">Idioma do App</label><select id="uiLang" class="langs"></select></div>
       <div class="row"><label for="sourceLang" data-i18n="l_source">Idioma original</label><select id="sourceLang" class="langs with-auto"></select></div>
       <div class="row"><label for="study_lang" data-i18n="l_study">Idioma de estudo</label><select id="study_lang"></select></div>
@@ -187,33 +226,10 @@
         <div class="hint" data-i18n="tts_gemini_note"></div>
         <div class="btns"><button type="button" id="btnClearTts" class="ghost" data-i18n="b_tts_clear">Limpar cache de áudio</button></div>
       </div>
-      <div class="btns"><button type="button" id="btnTestVoice" data-i18n="b_test_voice">🔊 Testar voz</button></div>
+      <div class="btns"><button type="button" id="btnTestVoice" data-i18n="b_test_voice">Testar voz</button></div>
       <div class="hint" id="ttsStatus" role="status"></div>
     </section>
 
-    <section id="remoteSection">
-      <div class="remote-head">
-        <h2 data-i18n="sec_remote">Controle Remoto (Aiyori Hub)</h2>
-        <span id="remoteBadge" class="remote-badge disconnected" role="status" aria-live="polite">
-          <i class="remote-dot" aria-hidden="true"></i><span id="remoteStatusText" data-i18n="remote_status_disconnected">Desconectado</span>
-        </span>
-      </div>
-      <div class="row"><label for="remoteEnabled" data-i18n="l_remote_enabled">Controle Remoto via Aiyori Hub</label><input type="checkbox" id="remoteEnabled" class="switch"></div>
-      <div class="row"><label for="remotePort" data-i18n="l_remote_port">Porta local</label><input id="remotePort" type="number" min="1024" max="65535" step="1" value="18770"></div>
-      <div id="remotePortErr" class="hint bad" role="alert" hidden></div>
-      <div class="hint" data-i18n="remote_hint">Controla a Crunchyroll pelo celular via Aiyori Hub local (127.0.0.1).</div>
-      <div class="remote-rtc">
-        <div class="btns"><button type="button" id="btnRtcStream" data-i18n="remote_rtc_start">Transmitir vídeo para o celular</button></div>
-        <div class="row"><label for="remoteQuality" data-i18n="l_remote_quality">Qualidade</label>
-          <select id="remoteQuality">
-            <option value="1080p">1080p · 30fps</option>
-            <option value="720p">720p · 30fps</option>
-            <option value="480p">480p · 24fps</option>
-          </select></div>
-        <div class="row"><label for="remotePcAudioMuted" data-i18n="l_remote_mute_pc">Silenciar áudio no PC</label><input type="checkbox" id="remotePcAudioMuted" class="switch"></div>
-        <div id="remoteRtcMsg" class="hint bad" role="alert" hidden></div>
-      </div>
-    </section>
     <div class="platforms">YouTube · Netflix · Prime Video · Crunchyroll · HTML5</div>
   </div>
 
@@ -223,7 +239,7 @@
       <div class="row"><label for="glossarySlug" data-i18n="l_glossary">Glossário personalizado</label>
         <select id="glossarySlug"><option value="" data-i18n="glossary_none">(nenhum)</option></select></div>
       <div class="row"><label for="reuseObraGlossary" data-i18n="l_reuse_obra">Reutilizar glossário da obra já salvo</label><input type="checkbox" class="switch" id="reuseObraGlossary"></div>
-      <button type="button" id="btnObra" class="obra-toggle" aria-expanded="false" aria-controls="obraBox" data-i18n="obra_btn">✨ Glossário desta obra</button>
+      <button type="button" id="btnObra" class="obra-toggle" aria-expanded="false" aria-controls="obraBox" data-i18n="obra_btn">Glossário desta obra</button>
       <div id="obraBox" class="obra-box" hidden>
         <div class="row"><label for="obraTitle" data-i18n="obra_name">Nome da obra</label><input id="obraTitle" type="text" maxlength="120" autocomplete="off"></div>
         <div class="row"><label for="obraCategory" data-i18n="obra_category">Categoria</label>
@@ -236,9 +252,12 @@
         <div class="btns"><button type="button" id="btnObraGen" class="obra-gen" data-i18n="obra_generate">Gerar</button><button type="button" id="btnObraDel" hidden data-i18n="obra_delete">Excluir</button></div>
         <div id="obraStatus" class="hint" role="status"></div>
       </div>
+    </section>
+
+    <section>
+      <h2 data-i18n="h_terms">Termos protegidos</h2>
       <div class="row"><label for="protectHonorifics" data-i18n="l_honorifics">Proteger honoríficos</label><input type="checkbox" id="protectHonorifics" class="switch"></div>
       <div class="row"><label for="skipSigns" data-i18n="l_signs">Ignorar letreiros</label><input type="checkbox" id="skipSigns" class="switch"></div>
-      <h2 style="margin-top:8px" data-i18n="h_terms">Termos protegidos</h2>
       <textarea id="protectedTerms" data-i18n-ph="terms_ph" placeholder="Um por linha. Ex.: Domain Expansion=Expansão de Domínio"></textarea>
     </section>
   </div>
@@ -295,7 +314,7 @@
       <div id="baseUrlSlot"></div>
       <div class="row llm-only"><label for="llmModelSel" data-i18n="l_model">Modelo</label><select id="llmModelSel"></select></div>
       <div class="row llm-only" id="rowModelCustom"><label for="llmModel">&nbsp;</label><input id="llmModel" type="text" spellcheck="false"></div>
-      <div class="row llm-only"><label for="llmApiKey" data-i18n="l_key">Chave (API key)</label><input id="llmApiKey" type="password" spellcheck="false" autocomplete="off"><button type="button" id="btnKeyEye" class="eye" aria-pressed="false">👁</button></div>
+      <div class="row llm-only"><label for="llmApiKey" data-i18n="l_key">Chave (API key)</label><input id="llmApiKey" type="password" spellcheck="false" autocomplete="off"><button type="button" id="btnKeyEye" class="eye" aria-pressed="false"></button></div>
       <div class="btns llm-only"><button id="btnLLMTest" data-i18n="b_test_ai">Testar IA</button></div>
       <div id="llmResult" style="font-size:12px;margin-top:4px"></div>
       <div class="hint" data-i18n="ai_note">Se a IA falhar (limite, sem internet), o motor offline assume automaticamente.</div>
@@ -349,6 +368,33 @@
         <div id="aboutLinks"></div>
       </div>
       <div class="btns"><button type="button" id="btnReplayWelcome" class="ghost" data-i18n="about_replay">Rever boas-vindas</button></div>
+    </section>
+  </div>
+
+  <div role="tabpanel" id="tab-hub" aria-labelledby="tabbtn-hub" hidden>
+    <section id="remoteSection">
+      <div class="remote-head">
+        <h2 data-i18n="sec_remote">Controle Remoto (Aiyori Hub)</h2>
+        <span id="remoteBadge" class="remote-badge disconnected" role="status" aria-live="polite">
+          <i class="remote-dot" aria-hidden="true"></i><span id="remoteStatusText" data-i18n="remote_status_disconnected">Desconectado</span>
+        </span>
+      </div>
+      <div class="row"><label for="remoteEnabled" data-i18n="l_remote_enabled">Controle Remoto via Aiyori Hub</label><input type="checkbox" id="remoteEnabled" class="switch"></div>
+      <div class="row"><label for="remotePort" data-i18n="l_remote_port">Porta local</label><input id="remotePort" type="number" min="1024" max="65535" step="1" value="18770"></div>
+      <div id="remotePortErr" class="hint bad" role="alert" hidden></div>
+      <div class="hint" data-i18n="remote_hint">Controla a Crunchyroll pelo celular via Aiyori Hub local (127.0.0.1).</div>
+    </section>
+
+    <section class="remote-rtc">
+        <div class="btns"><button type="button" id="btnRtcStream" data-i18n="remote_rtc_start">Transmitir vídeo para o celular</button></div>
+        <div class="row"><label for="remoteQuality" data-i18n="l_remote_quality">Qualidade</label>
+          <select id="remoteQuality">
+            <option value="1080p">1080p · 30fps</option>
+            <option value="720p">720p · 30fps</option>
+            <option value="480p">480p · 24fps</option>
+          </select></div>
+        <div class="row"><label for="remotePcAudioMuted" data-i18n="l_remote_mute_pc">Silenciar áudio no PC</label><input type="checkbox" id="remotePcAudioMuted" class="switch"></div>
+        <div id="remoteRtcMsg" class="hint bad" role="alert" hidden></div>
     </section>
   </div>
   </main>

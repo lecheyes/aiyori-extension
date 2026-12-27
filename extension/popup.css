@@ -24,7 +24,7 @@
 .pw-support .support-pix { text-align: left; padding: 5px 9px; font-size: 12px; }
 .pw-support .support-pix button { min-height: 28px; padding: 3px 9px; }
 .pw-bar { width: 100%; max-width: 240px; height: 3px; margin-top: 8px; overflow: hidden; border-radius: var(--radius-pill); background: var(--track); }
-.pw-bar i { display: block; width: 100%; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+.pw-bar i { display: block; width: 100%; height: 100%; background: var(--brand); transform: scaleX(0); transform-origin: left; }
 /* a própria animação é o cronômetro (3,5 s): pausar a animação pausa o avanço */
 .welcome-view.running .pw-bar i { animation: pw-fill 3.5s linear forwards; }
 .welcome-view.paused .pw-bar i { animation-play-state: paused; }

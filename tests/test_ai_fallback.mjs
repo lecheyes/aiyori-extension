@@ -297,8 +297,8 @@ const critical = head.slice(firstStyle, head.indexOf('</style>', firstStyle));
 check('(2) <style> crítico é o primeiro recurso do <head> (antes de scripts/folhas externas)',
   firstStyle > 0 && firstStyle < head.indexOf('<script') && firstStyle < head.indexOf('<link'));
 const rule = (critical.match(/html, body \{([^}]*)\}/) || [])[1] || '';
-check('(2) html, body { width:390px; min-height:520px; margin:0; background:#0E1116 } inline',
-  /width:\s*390px/.test(rule) && /min-height:\s*520px/.test(rule) && /margin:\s*0/.test(rule) && /background:\s*#0E1116/i.test(rule), rule);
+check('(2) html, body { width:390px; min-height:520px; margin:0; background:#0E111B } inline',
+  /width:\s*390px/.test(rule) && /min-height:\s*520px/.test(rule) && /margin:\s*0/.test(rule) && /background:\s*#0E111B/i.test(rule), rule);
 const scripts = [...html.matchAll(/<script\b([^>]*)>/g)].map((m) => m[1]);
 check('(2) só theme_boot.js é síncrono; os demais <script> usam defer',
   scripts.filter((s) => !/\bdefer\b/.test(s)).map((s) => s.trim()).join() === 'src="theme_boot.js"', scripts.join(' | '));

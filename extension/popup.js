@@ -249,6 +249,7 @@ function bindTabs() {
     }
     if (focus) tab.focus();
   };
+  $('hubPill').addEventListener('click', () => select($('tabbtn-hub'), false));
   tabs.forEach((t, i) => {
     t.addEventListener('click', () => select(t, false));
     t.addEventListener('keydown', (e) => {
@@ -324,6 +325,7 @@ function renderLLM() {
   else if (row.parentNode !== $('advanced')) $('advanced').insertBefore(row, $('advanced').children[1]);
   document.querySelectorAll('.llm-only').forEach((el) => { el.style.display = p === 'offline' ? 'none' : ''; });
   $('rowModelCustom').style.display = p === 'offline' || !custom ? 'none' : '';
+  $('llmProviderQuick').value = p;
   $('appBox').hidden = settings.pipeline !== 'desktop';
 }
 
@@ -355,6 +357,11 @@ async function loadSettings() {
 }
 
 function bindLLM() {
+  // atalho na aba Geral: delega ao seletor principal (aba IA)
+  $('llmProviderQuick').addEventListener('change', () => {
+    $('llmProvider').value = $('llmProviderQuick').value;
+    $('llmProvider').dispatchEvent(new Event('change'));
+  });
   $('llmProvider').addEventListener('change', async () => {
     Object.assign(settings, switchProvider(settings, $('llmProvider').value));
     renderLLM();
@@ -640,8 +647,8 @@ async function refreshStatusInner() {
   lines.push(st.tracks.length
     ? '📝 ' + L('st_tracks', { n: st.tracks.length, c: st.tracks.reduce((a, t) => Math.max(a, t.cues), 0) })
     : '📝 ' + L('st_no_tracks'));
-  lines.push(st.active ? '✅ ' + L('st_active') : '⏳ ' + L('st_not_translated'));
-  if (st.busy) lines.push('🔄 ' + (st.status || L('st_busy_default')));
+  lines.push(st.active ? L('st_active') : L('st_not_translated'));
+  if (st.busy) lines.push(st.status || L('st_busy_default'));
   // (b) vídeo sem legenda ainda · (c) legenda pronta
   if (st.hasVideo && !st.tracks.length && !st.active) lines.push('\nℹ️ ' + L('st_no_subs_hint'));
   else if (st.tracks.length && !st.active) lines.push('\n▶ ' + L('st_ready'));
@@ -898,7 +905,7 @@ async function init() {
   $('btnTranslate').addEventListener('click', async () => {
     $('status').textContent = L('st_starting');
     const r = await sendToTab({ type: 'ta:pretranslate' });
-    if (r && !r.ok && r.error) $('status').textContent = '❌ ' + r.error + '\n\n' + L('st_tip_chrome');
+    if (r && !r.ok && r.error) $('status').textContent = r.error + '\n\n' + L('st_tip_chrome');
     refreshStatus();
   });
 
@@ -1094,6 +1101,12 @@ function renderRemoteStatus(connected) {
   remoteConnected = Boolean(connected);
   const badge = $('remoteBadge');
   const txt = $('remoteStatusText');
+  const pill = $('hubPill');
+  if (pill) {
+    pill.classList.toggle('connected', remoteConnected);
+    pill.classList.toggle('disconnected', !remoteConnected);
+    pill.title = `Aiyori Hub — ${L(remoteConnected ? 'remote_status_connected' : 'remote_status_disconnected')}`;
+  }
   if (!badge || !txt) return;
   badge.classList.toggle('connected', remoteConnected);
   badge.classList.toggle('disconnected', !remoteConnected);

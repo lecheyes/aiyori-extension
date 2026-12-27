@@ -8,18 +8,10 @@
    mostrava o popup como um quadradinho escuro até a fonte terminar. theme_boot.js registra a fonte DEPOIS do load. */
 
 :root {
-  /* destaques — Frost & Aurora (iguais nos dois temas) */
-  --accent: #88C0D0;
-  --accent-hover: #8FBCBB;
-  --accent-soft: rgba(136, 192, 208, 0.14);
-  --success: #A3BE8C;
-  --warning: #EBCB8B;
-  --danger: #BF616A;
-  --danger-text: #E5A3A9;   /* texto vermelho legível (AA) */
   --danger-strong: #8F4149; /* fundo de confirmação destrutiva */
   --purple: #B48EAD;
   /* geometria */
-  --radius-card: 14px;
+  --radius-card: 12px;
   --radius-control: 10px;
   --radius-pill: 999px;
   --font: "AySans", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -27,21 +19,32 @@
   color-scheme: dark;
 }
 
-/* Dark — Escuro Profundo (padrão) */
+/* Dark — Sapphire, os mesmos tokens do Aiyori Hub (padrão).
+   --brand = preenchimento (botão primário, switch ligado); --accent = texto/borda de destaque. */
 :root, :root[data-theme="dark"] {
-  --bg-base: #0E1116;
-  --bg-surface: #161B22;
-  --bg-elevated: #1F2630;
-  --bg-hover: #2A323D;
-  --border-subtle: rgba(139, 148, 158, 0.22);
-  --border-soft: rgba(139, 148, 158, 0.16);
-  --track: #30363D;
-  --text-primary: #F0F6FC;
-  --text-secondary: #C9D1D9;
-  --text-muted: #8B949E;
-  --placeholder: #8B949E;
-  --accent-on: #0E1116;
-  --shadow-card: 0 8px 24px rgba(1, 4, 9, 0.40);
+  --bg-base: #0E111B;
+  --bg-surface: #191E2F;
+  --bg-elevated: #262B40;
+  --bg-hover: #2C444C;
+  --border-subtle: rgba(83, 121, 174, 0.34);
+  --border-soft: rgba(83, 121, 174, 0.24);
+  --track: #2C444C;
+  --text-primary: #F0F4FA;
+  --text-secondary: #C9D6E8;
+  --text-muted: #9CABC4;
+  --placeholder: #9CABC4;
+  --brand: #0474C4;
+  --brand-hover: #06457F;
+  --brand-on: #FFFFFF;
+  --accent: #A8C4EC;
+  --accent-hover: #DCE9FA;
+  --accent-soft: rgba(4, 116, 196, 0.18);
+  --accent-on: #07101B;
+  --success: #5EE39B;
+  --warning: #F6C25B;
+  --danger: #F2727F;
+  --danger-text: #F7A1AA;
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.35);
   --video-deep: #05070A;
 }
 
@@ -58,7 +61,17 @@
   --text-secondary: #D8DEE9;
   --text-muted: #A5B1C2;
   --placeholder: #B3BECD;
+  --brand: #88C0D0;
+  --brand-hover: #8FBCBB;
+  --brand-on: #2E3440;
+  --accent: #88C0D0;
+  --accent-hover: #8FBCBB;
+  --accent-soft: rgba(136, 192, 208, 0.14);
   --accent-on: #2E3440;
+  --success: #A3BE8C;
+  --warning: #EBCB8B;
+  --danger: #BF616A;
+  --danger-text: #E5A3A9;
   --shadow-card: 0 8px 24px rgba(15, 18, 25, 0.28);
   --video-deep: #191C23;
 }
@@ -81,15 +94,15 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); outline
 button { cursor: pointer; }
 button:hover { background: var(--bg-hover); }
 button:disabled { opacity: 0.55; cursor: default; }
-button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-on); font-weight: 700; }
-button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+button.primary { background: var(--brand); border-color: var(--brand); color: var(--brand-on); font-weight: 700; }
+button.primary:hover { background: var(--brand-hover); border-color: var(--brand-hover); }
 button.danger { background: transparent; color: var(--danger-text); border-color: var(--danger); }
-button.danger:hover { background: rgba(191, 97, 106, 0.18); }
+button.danger:hover { background: rgba(242, 114, 127, 0.16); }
 button.armed, button.danger.armed { background: var(--danger-strong); border-color: var(--danger); color: var(--text-primary); }
 
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible,
 summary:focus-visible, [role=tab]:focus-visible, [tabindex]:focus-visible, input[type=checkbox].switch:focus-visible {
-  outline: 2px solid #88C0D0; outline-offset: 2px;
+  outline: 2px solid var(--accent); outline-offset: 2px;
 }
 
 /* interruptor em pílula */
@@ -101,22 +114,22 @@ input[type=checkbox].switch::after {
   content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
   background: var(--text-muted); transition: left var(--ease), background-color var(--ease);
 }
-input[type=checkbox].switch:checked { background: var(--accent); border-color: var(--accent); }
-input[type=checkbox].switch:checked::after { left: 18px; background: var(--accent-on); }
+input[type=checkbox].switch:checked { background: var(--brand); border-color: var(--brand); }
+input[type=checkbox].switch:checked::after { left: 18px; background: var(--brand-on); }
 
 /* slider fino: trilha 4px, preenchimento até --pct, polegar 14px */
 input[type=range] { appearance: none; -webkit-appearance: none; height: 20px; min-height: 0; margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer; }
 input[type=range]::-webkit-slider-runnable-track {
   height: 4px; border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, var(--accent) var(--pct, 0%), var(--track) var(--pct, 0%));
+  background: linear-gradient(90deg, var(--brand) var(--pct, 0%), var(--track) var(--pct, 0%));
 }
 input[type=range]::-webkit-slider-thumb {
   -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border: 0; border-radius: 50%; background: var(--text-primary);
   box-shadow: 0 0 0 0 var(--accent-soft); transition: box-shadow var(--ease);
 }
-input[type=range]:hover::-webkit-slider-thumb { box-shadow: 0 0 0 6px rgba(136, 192, 208, 0.28); }
+input[type=range]:hover::-webkit-slider-thumb { box-shadow: 0 0 0 6px var(--accent-soft); }
 input[type=range]::-moz-range-track { height: 4px; border-radius: var(--radius-pill); background: var(--track); }
-input[type=range]::-moz-range-progress { height: 4px; border-radius: var(--radius-pill); background: var(--accent); }
+input[type=range]::-moz-range-progress { height: 4px; border-radius: var(--radius-pill); background: var(--brand); }
 input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--text-primary); }
 
 /* barras de rolagem discretas */
@@ -146,7 +159,7 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bord
 .support-pix { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; background: var(--bg-elevated); border-radius: var(--radius-control); padding: 8px 10px; }
 .support-pix small { flex-basis: 100%; color: var(--text-secondary); }
 .support-pix span { flex: 1; font-weight: 700; word-break: break-all; }
-.support-link { display: block; text-align: center; text-decoration: none; font-weight: 700; padding: 9px; border-radius: var(--radius-control); background: var(--accent); color: var(--accent-on); }
-.support-link:hover { background: var(--accent-hover); }
+.support-link { display: block; text-align: center; text-decoration: none; font-weight: 700; padding: 9px; border-radius: var(--radius-control); background: var(--brand); color: var(--brand-on); }
+.support-link:hover { background: var(--brand-hover); }
 .support-link.secondary { background: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border-subtle); font-weight: 500; }
 .support-link.secondary:hover { background: var(--bg-hover); }

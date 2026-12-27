@@ -134,7 +134,7 @@
   // Ao recarregar/atualizar a extensão, este script continua vivo na aba mas perde o acesso ao chrome.*
   // ("Extension context invalidated"). Tudo passa por estes wrappers, que nunca deixam o erro quebrar a página.
   let contextDead = false;
-  const reloadMsg = () => L('btn_reload') !== 'btn_reload' ? L('btn_reload') : '🔄 Aiyori: reload this tab (F5)';
+  const reloadMsg = () => L('btn_reload') !== 'btn_reload' ? L('btn_reload') : 'Aiyori: reload this tab (F5)';
 
   function extAlive() {
     try { return !!(chrome.runtime && chrome.runtime.id); } catch (_) { return false; }
@@ -162,8 +162,8 @@
       b.setAttribute('style', [
         'position:fixed', 'top:16px', 'right:16px', 'z-index:2147483647', 'pointer-events:auto',
         'font:600 13px/1.2 AySans,"Segoe UI",system-ui,sans-serif',
-        uiTheme === 'nord' ? 'color:#ECEFF4' : 'color:#F0F6FC', uiTheme === 'nord' ? 'background:rgba(46,52,64,.92)' : 'background:rgba(14,17,22,.94)',
-        'border:1px solid #88C0D0', 'border-radius:999px', 'padding:8px 14px', 'cursor:pointer',
+        uiTheme === 'nord' ? 'color:#ECEFF4' : 'color:#F0F4FA', uiTheme === 'nord' ? 'background:rgba(46,52,64,.92)' : 'background:rgba(25,30,47,.94)',
+        uiTheme === 'nord' ? 'border:1px solid #88C0D0' : 'border:1px solid #A8C4EC', 'border-radius:999px', 'padding:8px 14px', 'cursor:pointer',
         'backdrop-filter:blur(12px)', 'box-shadow:0 8px 24px rgba(15,18,25,.35)',
       ].join(';'));
       b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); reloadTab(); }, true);
@@ -2043,14 +2043,14 @@
     bannerEl = document.createElement('div');
     bannerEl.className = 'ta-banner';
     const txt = document.createElement('span');
-    txt.textContent = '♥ ' + L('banner_support', { n });
+    txt.textContent = L('banner_support', { n });
     const go = document.createElement('button');
     go.className = 'ta-banner-go';
     go.textContent = L('banner_btn');
     go.addEventListener('click', (e) => { e.stopPropagation(); openSupportLink(); bannerEl && bannerEl.remove(); }, true);
     const x = document.createElement('button');
     x.className = 'ta-banner-x';
-    x.textContent = '✕';
+    x.textContent = '×';
     x.title = L('a11y_close');
     x.setAttribute('aria-label', L('a11y_close'));
     x.addEventListener('click', (e) => { e.stopPropagation(); bannerEl && bannerEl.remove(); }, true);
@@ -2091,6 +2091,7 @@
     l.className = 'ta-tgl-l';
     const k = document.createElement('kbd');
     k.textContent = kbd;
+    k.hidden = !kbd;
     const sw = document.createElement('span');
     sw.className = 'ta-sw';
     b.append(l, k, sw);
@@ -2176,23 +2177,22 @@
     statusEl.className = 'ta-status';
     tglStudy = makeToggle('ta-study', 'Alt+D', toggleStudent);
     tglInvert = makeToggle('ta-invert', 'Alt+I', toggleInvert);
-    tglSpoiler = makeToggle('ta-spoiler', 'Alt+S', toggleSpoiler);
+    tglSpoiler = makeToggle('ta-spoiler', '', toggleSpoiler); // Alt+S salva a frase
     tglNative = makeToggle('ta-native', 'Alt+N', toggleNative);
     // botões táteis (celular, sem teclado): repetir fala, explicar frase inteira e salvar no Caderno
     const actions = document.createElement('div');
     actions.className = 'ta-actions';
-    const mkAct = (txt, fn, titleKey) => {
+    const mkAct = (fn, titleKey) => {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'ta-act';
-      b.textContent = txt;
+      b.className = 'ta-act ta-act-' + titleKey; // ícone vem do styles.css
       b.title = L(titleKey);
       b.setAttribute('aria-label', L(titleKey));
       b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); }, true);
       stopPlayerEvents(b);
       return b;
     };
-    actions.append(mkAct('↺', repeatLine, 'act_repeat'), mkAct('💡', explainCurrentLine, 'pop_explain_line'), mkAct('★', saveCurrentLine, 'act_save'));
+    actions.append(mkAct(repeatLine, 'act_repeat'), mkAct(explainCurrentLine, 'pop_explain_line'), mkAct(saveCurrentLine, 'act_save'));
     panelEl.append(head, btnEl, statusEl, tglStudy, tglInvert, tglSpoiler, tglNative, actions);
 
     toastEl = document.createElement('div');
@@ -2466,7 +2466,6 @@
       orig.appendChild(wordSpans(flowText(studyText(c)), studyLangOf(c), c));
       const bulb = document.createElement('span');
       bulb.className = 'ta-bulb';
-      bulb.textContent = '💡';
       bulb.title = L('pop_explain_line');
       bulb.setAttribute('role', 'button');
       bulb.setAttribute('aria-label', L('pop_explain_line'));
@@ -2765,7 +2764,7 @@
     popState = { wasPlaying };
     popEl.textContent = '';
     const head = el('div', 'ta-pop-head');
-    const closeBtn = el('button', 'ta-pop-x', '✕');
+    const closeBtn = el('button', 'ta-pop-x');
     closeBtn.title = L('a11y_close');
     closeBtn.setAttribute('aria-label', L('a11y_close'));
     head.append(el('span', 'ta-pop-word', word), closeBtn);
@@ -2774,15 +2773,15 @@
     const sl0 = studyLangOf(cue);
     const sentence = norm(studyText(cue) || '');
     // 🔊 da palavra/expressão (sempre visível quando há speechSynthesis, mesmo com study_lang original e sem vozes carregadas)
-    if (speechAvailable()) head.insertBefore(popButton('ta-pop-speak', '🔊', L('pop_speak'), () => speak(word, sl0)), closeBtn);
+    if (speechAvailable()) head.insertBefore(popButton('ta-pop-speak', '', L('pop_speak'), () => speak(word, sl0)), closeBtn);
     // barra de ações: ouvir a frase inteira + voltar o vídeo ao início da fala
     const actions = el('div', 'ta-pop-actions');
-    if (speechAvailable()) actions.appendChild(popButton('ta-pop-act ta-pop-sentence', '🔊 ' + L('pop_hear_sentence'), L('pop_hear_sentence'), () => speak(sentence, sl0)));
+    if (speechAvailable()) actions.appendChild(popButton('ta-pop-act ta-pop-sentence', L('pop_hear_sentence'), L('pop_hear_sentence'), () => speak(sentence, sl0)));
     if (sentence && norm(word) !== norm(sentence)) {
-      actions.appendChild(popButton('ta-pop-act ta-pop-explain-line', '💡 ' + L('pop_explain_line'), L('pop_explain_line'), () => openExplain(sentence, cue, anchor)));
+      actions.appendChild(popButton('ta-pop-act ta-pop-explain-line', L('pop_explain_line'), L('pop_explain_line'), () => openExplain(sentence, cue, anchor)));
     }
     if (video && cue && typeof cue.s === 'number') {
-      actions.appendChild(popButton('ta-pop-act ta-pop-replay', '↺ ' + L('pop_hear_video'), L('pop_hear_video'), () => {
+      actions.appendChild(popButton('ta-pop-act ta-pop-replay', L('pop_hear_video'), L('pop_hear_video'), () => {
         video.currentTime = Math.max(0, cue.s - 0.05 + (Number(settings.offset) || 0));
         video.play().catch(() => {});
       }));
@@ -2823,7 +2822,7 @@
     const real = data.funcional || data.nota;
     if (real) {
       const fn = el('div', 'ta-pop-sense');
-      fn.append(el('span', 'ta-pop-label', L('pop_real')), el('div', 'ta-pop-note', '💡 ' + real));
+      fn.append(el('span', 'ta-pop-label', L('pop_real')), el('div', 'ta-pop-note', real));
       body.appendChild(fn);
     }
     if (data.exemplo) {

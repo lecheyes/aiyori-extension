@@ -2,7 +2,7 @@
 
 **English** · [Português (Brasil)](README.pt-BR.md) · [Aiyori Hub](https://github.com/lecheyes/Aiyori-Hub)
 
-[![Latest Release](https://img.shields.io/badge/release-v2.3.0-blue.svg)](https://github.com/lecheyes/aiyori-extension/releases/latest)
+[![Latest Release](https://img.shields.io/badge/release-v2.3.1-blue.svg)](https://github.com/lecheyes/aiyori-extension/releases/latest)
 [![Manifest V3](https://img.shields.io/badge/manifest-V3-brightgreen.svg)](https://developer.chrome.com/docs/extensions/develop/migrate/what-is-mv3)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 [![Companion](https://img.shields.io/badge/companion-Aiyori%20Hub%20v4.0.0-purple.svg)](https://github.com/lecheyes/Aiyori-Hub)
@@ -22,7 +22,7 @@
 
 ## Installation
 
-1. Download **`aiyori-extension-v2.3.0.zip`** from the [Releases page](https://github.com/lecheyes/aiyori-extension/releases/latest) and extract it to a permanent folder (or use the `extension/` folder from this repository directly).
+1. Download **`aiyori-extension-v2.3.1.zip`** from the [Releases page](https://github.com/lecheyes/aiyori-extension/releases/latest) and extract it to a permanent folder (or use the `extension/` folder from this repository directly).
 2. Open `brave://extensions` (or `chrome://extensions` / `edge://extensions`).
 3. Enable **Developer mode**.
 4. Click **Load unpacked** and select the folder containing `manifest.json`.

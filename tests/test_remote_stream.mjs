@@ -297,12 +297,12 @@ await test('manifest possui tabCapture e offscreen', () => {
   assert.ok(fs.existsSync(path.join(ext, 'offscreen.js')));
 });
 
-await test('popup preserva 4 abas, switches em todos os checkboxes e zero innerHTML', () => {
+await test('popup preserva 5 abas, switches em todos os checkboxes e zero innerHTML', () => {
   const html = fs.readFileSync(path.join(ext, 'popup.html'), 'utf8');
   const js = fs.readFileSync(path.join(ext, 'popup.js'), 'utf8');
   const off = fs.readFileSync(path.join(ext, 'offscreen.js'), 'utf8');
   const tabs = (html.match(/role="tab"/g) || []).length;
-  assert.equal(tabs, 4);
+  assert.equal(tabs, 5);
   const cbs = html.match(/<input[^>]*type="checkbox"[^>]*>/g) || [];
   assert.equal(cbs.length, 11);
   const nonSwitch = cbs.filter((c) => !/\bclass="[^"]*\bswitch\b[^"]*"/.test(c));

@@ -3,22 +3,23 @@
 /* Fonte AySans: carregada pelo content.js (FontFace com bytes) só quando o overlay aparece — sem URL no CSS,
    nenhuma CSP de site (font-src) bloqueia nem gera erro no console em páginas sem vídeo. */
 .ta-root, .ta-toast, .ta-banner, .ta-pop {
-  --bg-base: #0E1116;
-  --bg-surface: #161B22;
-  --bg-elevated: #1F2630;
-  --bg-hover: #2A323D;
-  --border-subtle: rgba(139, 148, 158, 0.22);
-  --text-primary: #F0F6FC;
-  --text-secondary: #C9D1D9;
-  --text-muted: #8B949E;
-  --accent: #88C0D0;
-  --accent-hover: #8FBCBB;
-  --accent-on: #0E1116;
-  --accent-soft: rgba(136, 192, 208, 0.14);
-  --success: #A3BE8C;
-  --warning: #EBCB8B;
-  --glass: rgba(14, 17, 22, 0.94);
-  --glass-border: rgba(139, 148, 158, 0.28);
+  --bg-base: #0E111B;
+  --bg-surface: #191E2F;
+  --bg-elevated: #262B40;
+  --bg-hover: #2C444C;
+  --border-subtle: rgba(83, 121, 174, 0.34);
+  --text-primary: #F0F4FA;
+  --text-secondary: #C9D6E8;
+  --text-muted: #9CABC4;
+  --brand: #0474C4;
+  --brand-hover: #06457F;
+  --brand-on: #FFFFFF;
+  --accent: #A8C4EC;
+  --accent-soft: rgba(4, 116, 196, 0.22);
+  --success: #5EE39B;
+  --warning: #F6C25B;
+  --glass: rgba(25, 30, 47, 0.94);
+  --glass-border: rgba(83, 121, 174, 0.34);
   --font: "AySans", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 .ta-root[data-theme="nord"], .ta-root[data-theme="nord"] .ta-toast, .ta-root[data-theme="nord"] .ta-banner, .ta-root[data-theme="nord"] .ta-pop {
@@ -30,7 +31,13 @@
   --text-primary: #ECEFF4;
   --text-secondary: #D8DEE9;
   --text-muted: #A5B1C2;
-  --accent-on: #2E3440;
+  --brand: #88C0D0;
+  --brand-hover: #8FBCBB;
+  --brand-on: #2E3440;
+  --accent: #88C0D0;
+  --accent-soft: rgba(136, 192, 208, 0.14);
+  --success: #A3BE8C;
+  --warning: #EBCB8B;
   --glass: rgba(46, 52, 64, 0.92);
   --glass-border: rgba(76, 86, 106, 0.65);
 }
@@ -166,15 +173,17 @@ html.aiyori-hide-native [data-aiyori-native-sub="1"] {
   transition: color 0.12s ease, background 0.12s ease;
 }
 .ta-word:hover {
-  color: #88C0D0;
-  background: var(--glass, rgba(14, 17, 22, 0.72));
+  color: #FFFFFF;
+  background: rgba(4, 116, 196, 0.6);
 }
 .ta-bulb {
   pointer-events: auto;
   cursor: pointer;
   font-size: 0.85em;
   margin-left: 0.35em;
-  opacity: 0.75;
+  color: #FFFFFF;
+  filter: drop-shadow(0 0 2px #000);
+  opacity: 0.6;
   text-shadow: none;
   transition: opacity 0.12s ease, transform 0.12s ease;
 }
@@ -235,11 +244,11 @@ html.aiyori-hide-native [data-aiyori-native-sub="1"] {
   padding: 10px;
   cursor: pointer;
   font: 700 13px/1 var(--font);
-  color: var(--accent-on);
-  background: var(--accent);
+  color: var(--brand-on);
+  background: var(--brand);
   transition: background 160ms ease;
 }
-.ta-pop-save:hover { background: var(--accent-hover); }
+.ta-pop-save:hover { background: var(--brand-hover); }
 .ta-pop-save:disabled { background: var(--bg-elevated); color: var(--success); cursor: default; }
 
 /* ---------------- banner de apoio (pequeno, fechável, nunca bloqueia o player) ---------------- */
@@ -272,10 +281,10 @@ html.aiyori-hide-native [data-aiyori-native-sub="1"] {
   cursor: pointer;
   white-space: nowrap;
   font: 700 12px/1 var(--font);
-  color: var(--accent-on);
-  background: var(--accent);
+  color: var(--brand-on);
+  background: var(--brand);
 }
-.ta-banner-go:hover { background: var(--accent-hover); }
+.ta-banner-go:hover { background: var(--brand-hover); }
 .ta-banner-x { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 13px; padding: 4px 6px; }
 .ta-banner-x:hover { color: var(--text-primary); }
 
@@ -321,8 +330,8 @@ html.aiyori-hide-native [data-aiyori-native-sub="1"] {
   padding: 0;
   margin: 0;
   pointer-events: auto;
-  border-radius: 10px;
-  border: 1px solid #88C0D0;
+  border-radius: 50%;
+  border: 1px solid var(--accent);
   background: var(--bg-surface);
   cursor: pointer;
   opacity: 0.28;
@@ -338,7 +347,7 @@ html.aiyori-hide-native [data-aiyori-native-sub="1"] {
   display: block;
   width: 100%;
   height: 100%;
-  border-radius: 9px;
+  border-radius: 50%;
   object-fit: cover;
   pointer-events: none;
   user-select: none;
@@ -363,7 +372,7 @@ html.aiyori-hide-native [data-aiyori-native-sub="1"] {
   position: absolute;
   top: 54px;
   right: 12px;
-  width: 210px;
+  width: 224px;
   box-sizing: border-box;
   display: none;
   flex-direction: column;
@@ -401,13 +410,13 @@ html.aiyori-hide-native [data-aiyori-native-sub="1"] {
   padding: 9px 10px;
   border: 0;
   border-radius: 10px;
-  background: var(--accent);
-  color: var(--accent-on);
+  background: var(--brand);
+  color: var(--brand-on);
   font: 700 13px/1.1 var(--font);
   cursor: pointer;
   transition: background 160ms ease;
 }
-.ta-btn:hover { background: var(--accent-hover); }
+.ta-btn:hover { background: var(--brand-hover); }
 .ta-btn.ta-btn-busy { background: var(--bg-elevated); cursor: progress; color: var(--accent); }
 .ta-status {
   margin-top: -2px;
@@ -469,8 +478,8 @@ html.aiyori-hide-native [data-aiyori-native-sub="1"] {
   background: var(--text-muted);
   transition: left 0.15s ease, background 0.15s ease;
 }
-.ta-tgl.ta-on .ta-sw { background: var(--accent); border-color: var(--accent); }
-.ta-tgl.ta-on .ta-sw::after { left: 16px; background: var(--accent-on); }
+.ta-tgl.ta-on .ta-sw { background: var(--brand); border-color: var(--brand); }
+.ta-tgl.ta-on .ta-sw::after { left: 16px; background: var(--brand-on); }
 
 /* ---------------- botões táteis do mini-painel (↺ repetir · ★ salvar) ---------------- */
 .ta-actions { display: flex; gap: 6px; margin-top: 4px; }
@@ -498,9 +507,30 @@ html.aiyori-hide-native [data-aiyori-native-sub="1"] {
 /* Foco visível por teclado (player) */
 .ta-root button:focus-visible, .ta-root [role="switch"]:focus-visible, .ta-root [role="button"]:focus-visible,
 .ta-root a:focus-visible, .ta-pop button:focus-visible, .ta-banner button:focus-visible, .ta-word:focus-visible {
-  outline: 2px solid #88C0D0;
+  outline: 2px solid var(--accent, #A8C4EC);
   outline-offset: 2px;
 }
+
+.ta-tgl kbd[hidden] { display: none; }
+
+/* icones monocromaticos (herdam a cor do botao) */
+.ta-act, .ta-pop-x, .ta-pop-speak, .ta-pop-act, .ta-pop-save { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.ta-act-act_repeat::before,
+.ta-act-pop_explain_line::before,
+.ta-act-act_save::before,
+.ta-bulb::before,
+.ta-pop-x::before,
+.ta-pop-speak::before,
+.ta-pop-sentence::before,
+.ta-pop-explain-line::before,
+.ta-pop-replay::before,
+.ta-pop-save::before { content:""; display:inline-block; flex:0 0 1.15em; width:1.15em; height:1.15em; vertical-align:-0.18em;
+  background:currentColor; -webkit-mask:var(--i) center/contain no-repeat; mask:var(--i) center/contain no-repeat; }
+.ta-act-act_repeat, .ta-pop-replay { --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 9a8 8 0 018-4c4 0 6 2 8 5m0-6v6h-6M20 15a8 8 0 01-8 4c-4 0-6-2-8-5m0 6v-6h6'/%3E%3C/svg%3E"); }
+.ta-act-pop_explain_line, .ta-bulb, .ta-pop-explain-line { --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18h6m-5 3h4M12 3a6 6 0 00-4 10.5c1 1 1 1.5 1 2.5h6c0-1 0-1.5 1-2.5A6 6 0 0012 3z'/%3E%3C/svg%3E"); }
+.ta-act-act_save, .ta-pop-save { --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4l2.5 5 5.5.8-4 3.9 1 5.5-5-2.6-5 2.6 1-5.5-4-3.9 5.5-.8z'/%3E%3C/svg%3E"); }
+.ta-pop-x { --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E"); }
+.ta-pop-speak, .ta-pop-sentence { --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 9h3l5-4v14l-5-4H5zM16 9a4 4 0 010 6'/%3E%3C/svg%3E"); }
 
 /* Modo tab-fill durante stream WebRTC ativo (expande player Bitmovin no frame principal e oculta UI da Aiyori no PC) */
 html.aiyori-rtc-tabfill,

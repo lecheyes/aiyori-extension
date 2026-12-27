@@ -1,4 +1,4 @@
-# Aiyori Extension (`v2.3.0`)
+# Aiyori Extension (`v2.3.1`)
 
 [English](README.md) · **Português (Brasil)** · [Aiyori Hub](https://github.com/lecheyes/Aiyori-Hub)
 
@@ -20,7 +20,7 @@ Extensão **Manifest V3** para **Brave**, **Chrome** e **Edge** com legendas bil
 - **Privacidade & Segurança:** zero telemetria, zero `innerHTML`, zero tráfego de chaves de API, cookies ou tokens pelo WebSocket `/ws/remote`, allowlist estrita de `/watch/` e paridade exata nos **10 idiomas** (`de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `pt-BR`, `ru`, `zh-CN`).
 
 ## Instalação (Carregar sem compactação)
-1. Baixe `aiyori-extension-v2.3.0.zip` na página de [Releases](https://github.com/lecheyes/aiyori-extension/releases/latest) e extraia o conteúdo em uma pasta permanente (ou use diretamente a pasta `extension/` deste repositório).
+1. Baixe `aiyori-extension-v2.3.1.zip` na página de [Releases](https://github.com/lecheyes/aiyori-extension/releases/latest) e extraia o conteúdo em uma pasta permanente (ou use diretamente a pasta `extension/` deste repositório).
 2. Abra `brave://extensions` (ou `chrome://extensions` / `edge://extensions`).
 3. Ative **Modo do desenvolvedor**.
 4. Clique em **Carregar sem compactação** e selecione a pasta que contém `manifest.json`.

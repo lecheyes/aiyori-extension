@@ -4,6 +4,16 @@ All notable changes to the **Aiyori** browser extension are documented in this f
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.1] - 2026-12-27
+
+### Changed
+- Popup and player overlay restyled after Aiyori Hub: dark theme updated to the Hub's Sapphire palette (Nord unchanged).
+- Popup reorganized into five underlined tabs with a new Hub tab, a Hub status badge in the header, and a provider shortcut on the first tab.
+- Emojis in the popup, player overlay, and UI locale strings (10 languages) replaced by monochrome icons.
+
+### Fixed
+- The Spoiler toggle no longer advertises `Alt+S`, which is used to save the current line.
+
 ## [2.3.0] - 2026-12-26
 
 ### Added
